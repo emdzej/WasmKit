@@ -1722,6 +1722,12 @@ extension VMGen {
         instructions += floatBinOps.map(\.instruction)
         instructions += floatUnaryOps.map(\.instruction)
         instructions += miscInsts
+        instructions += [
+            Instruction(name: "i64Add128", documentation: "WebAssembly Core Instruction `i64.add128`", immediateLayout: .wideArithmetic),
+            Instruction(name: "i64Sub128", documentation: "WebAssembly Core Instruction `i64.sub128`", immediateLayout: .wideArithmetic),
+            Instruction(name: "i64MulWideS", documentation: "WebAssembly Core Instruction `i64.mul_wide_s`", immediateLayout: .mulWide),
+            Instruction(name: "i64MulWideU", documentation: "WebAssembly Core Instruction `i64.mul_wide_u`", immediateLayout: .mulWide),
+        ]
         instructions += memoryAtomicInsts
         instructions += atomicRmwOps.map(\.instruction)
         instructions += atomicRmw8Ops.map(\.instruction)

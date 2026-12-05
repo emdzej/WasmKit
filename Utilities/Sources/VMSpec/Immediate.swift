@@ -207,6 +207,24 @@ extension VMGen.ImmediateLayout {
         $0.field(name: "result", type: .LVReg)
     }
 
+    /// `i64.add128` and `i64.sub128`: two 128-bit integers, each as its low and high halves.
+    static let wideArithmetic = Self(name: "WideArithmeticOperand") {
+        $0.field(name: "lhsLow", type: .VReg)
+        $0.field(name: "lhsHigh", type: .VReg)
+        $0.field(name: "rhsLow", type: .VReg)
+        $0.field(name: "rhsHigh", type: .VReg)
+        $0.field(name: "resultLow", type: .VReg)
+        $0.field(name: "resultHigh", type: .VReg)
+    }
+
+    /// `i64.mul_wide_s` and `i64.mul_wide_u`: two 64-bit integers, and the halves of their product.
+    static let mulWide = Self(name: "MulWideOperand") {
+        $0.field(name: "lhs", type: .VReg)
+        $0.field(name: "rhs", type: .VReg)
+        $0.field(name: "resultLow", type: .VReg)
+        $0.field(name: "resultHigh", type: .VReg)
+    }
+
     static let unary = Self(name: "UnaryOperand") {
         $0.field(name: "result", type: .LVReg)
         $0.field(name: "input", type: .LVReg)

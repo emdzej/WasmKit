@@ -6418,6 +6418,36 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         }
         try visitUnary(operand, instruction)
     }
+    /// `i64.add128` and `i64.sub128` take `[i64 i64 i64 i64]`, and the multiplications `[i64 i64]`;
+    /// all give `[i64 i64]`, the low half of the result below the high one.
+    ///
+    /// > Note: <https://github.com/WebAssembly/wide-arithmetic>
+    mutating func visitWideArithmetic(_ wideArithmetic: WasmParser.Instruction.WideArithmetic) throws(WasmKitError) {
+        switch wideArithmetic {
+        case .i64Add128, .i64Sub128:
+            let rhsHigh = try popVRegOperand(.i64)
+            let rhsLow = try popVRegOperand(.i64)
+            let lhsHigh = try popVRegOperand(.i64)
+            let lhsLow = try popVRegOperand(.i64)
+            let resultLow = valueStack.push(.i64)
+            let resultHigh = valueStack.push(.i64)
+            guard let lhsLow, let lhsHigh, let rhsLow, let rhsHigh else { return }
+            let operand = Instruction.WideArithmeticOperand(
+                lhsLow: lhsLow, lhsHigh: lhsHigh, rhsLow: rhsLow, rhsHigh: rhsHigh,
+                resultLow: resultLow, resultHigh: resultHigh
+            )
+            emit(wideArithmetic == .i64Add128 ? .i64Add128(operand) : .i64Sub128(operand))
+        case .i64MulWideS, .i64MulWideU:
+            let rhs = try popVRegOperand(.i64)
+            let lhs = try popVRegOperand(.i64)
+            let resultLow = valueStack.push(.i64)
+            let resultHigh = valueStack.push(.i64)
+            guard let lhs, let rhs else { return }
+            let operand = Instruction.MulWideOperand(lhs: lhs, rhs: rhs, resultLow: resultLow, resultHigh: resultHigh)
+            emit(wideArithmetic == .i64MulWideS ? .i64MulWideS(operand) : .i64MulWideU(operand))
+        }
+    }
+
     mutating func visitConversion(_ conversion: WasmParser.Instruction.Conversion) throws(WasmKitError) {
         let from: ValueType
         let to: ValueType

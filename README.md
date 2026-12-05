@@ -123,6 +123,12 @@ Proposals are grouped by their [phase](https://github.com/WebAssembly/meetings/b
 |----------|--------|-----------------|
 | [Threads and Atomics](https://github.com/webassembly/threads) | ✅ Implemented | [0.3.0] |
 
+#### Other proposals in progress
+
+| Proposal | Status | WasmKit version |
+|----------|--------|-----------------|
+| [Wide Arithmetic](https://github.com/WebAssembly/wide-arithmetic) | ✅ Implemented | Unreleased |
+
 #### Phase 1 - Feature Proposal (CG)
 
 | Proposal | Status | WasmKit version |

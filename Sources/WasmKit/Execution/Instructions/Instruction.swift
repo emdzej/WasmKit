@@ -930,6 +930,14 @@ enum Instruction {
     /// 
     /// This instruction is used in debugging scenarios.
     case breakpoint(NoOperand)
+    /// WebAssembly Core Instruction `i64.add128`
+    case i64Add128(Instruction.WideArithmeticOperand)
+    /// WebAssembly Core Instruction `i64.sub128`
+    case i64Sub128(Instruction.WideArithmeticOperand)
+    /// WebAssembly Core Instruction `i64.mul_wide_s`
+    case i64MulWideS(Instruction.MulWideOperand)
+    /// WebAssembly Core Instruction `i64.mul_wide_u`
+    case i64MulWideU(Instruction.MulWideOperand)
     /// WebAssembly Core Instruction `i32.atomic.load`
     case i32AtomicLoad(Instruction.LoadOperand)
     /// WebAssembly Core Instruction `i64.atomic.load`
@@ -3748,6 +3756,59 @@ extension Instruction {
         }
     }
 
+    struct WideArithmeticOperand: InstructionImmediate {
+        var lhsLow: VReg
+        var lhsHigh: VReg
+        var rhsLow: VReg
+        var rhsHigh: VReg
+        var resultLow: VReg
+        var resultHigh: VReg
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            #if _endian(little)
+                let word0 = pc.read(UInt64.self)
+                let lhsLow = VReg(byteOffset: Int16(truncatingIfNeeded: word0))
+                let lhsHigh = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 16))
+                let rhsLow = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 32))
+                let rhsHigh = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 48))
+                let word1 = pc.read(UInt64.self)
+                let resultLow = VReg(byteOffset: Int16(truncatingIfNeeded: word1))
+                let resultHigh = VReg(byteOffset: Int16(truncatingIfNeeded: word1 >> 16))
+                return Self(lhsLow: lhsLow, lhsHigh: lhsHigh, rhsLow: rhsLow, rhsHigh: rhsHigh, resultLow: resultLow, resultHigh: resultHigh)
+            #else
+                let (lhsLow, lhsHigh, rhsLow, rhsHigh) = pc.read((VReg, VReg, VReg, VReg).self)
+                let (resultLow, resultHigh, _, _, _, _) = pc.read((VReg, VReg, UInt8, UInt8, UInt8, UInt8).self)
+                return Self(lhsLow: lhsLow, lhsHigh: lhsHigh, rhsLow: rhsLow, rhsHigh: rhsHigh, resultLow: resultLow, resultHigh: resultHigh)
+            #endif
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.lhsLow, $0.lhsHigh, $0.rhsLow, $0.rhsHigh) as (VReg, VReg, VReg, VReg), to: CodeSlot.self) }
+            emitSlot { unsafeBitCast(($0.resultLow, $0.resultHigh, 0, 0, 0, 0) as (VReg, VReg, UInt8, UInt8, UInt8, UInt8), to: CodeSlot.self) }
+        }
+    }
+
+    struct MulWideOperand: InstructionImmediate {
+        var lhs: VReg
+        var rhs: VReg
+        var resultLow: VReg
+        var resultHigh: VReg
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            #if _endian(little)
+                let word0 = pc.read(UInt64.self)
+                let lhs = VReg(byteOffset: Int16(truncatingIfNeeded: word0))
+                let rhs = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 16))
+                let resultLow = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 32))
+                let resultHigh = VReg(byteOffset: Int16(truncatingIfNeeded: word0 >> 48))
+                return Self(lhs: lhs, rhs: rhs, resultLow: resultLow, resultHigh: resultHigh)
+            #else
+                let (lhs, rhs, resultLow, resultHigh) = pc.read((VReg, VReg, VReg, VReg).self)
+                return Self(lhs: lhs, rhs: rhs, resultLow: resultLow, resultHigh: resultHigh)
+            #endif
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.lhs, $0.rhs, $0.resultLow, $0.resultHigh) as (VReg, VReg, VReg, VReg), to: CodeSlot.self) }
+        }
+    }
+
     struct RmwOperand: InstructionImmediate {
         var offset: UInt64
         var pointer: VReg
@@ -5174,6 +5235,10 @@ extension Instruction {
         case .tableElementDrop(let immediate): return immediate
         case .onEnter(let immediate): return immediate
         case .onExit(let immediate): return immediate
+        case .i64Add128(let immediate): return immediate
+        case .i64Sub128(let immediate): return immediate
+        case .i64MulWideS(let immediate): return immediate
+        case .i64MulWideU(let immediate): return immediate
         case .i32AtomicLoad(let immediate): return immediate
         case .i64AtomicLoad(let immediate): return immediate
         case .i32AtomicLoad8U(let immediate): return immediate
@@ -6184,6 +6249,10 @@ extension Instruction {
         case .tableElementDrop(let immediate): immediate.emit(to: emit)
         case .onEnter(let immediate): immediate.emit(to: emit)
         case .onExit(let immediate): immediate.emit(to: emit)
+        case .i64Add128(let immediate): immediate.emit(to: emit)
+        case .i64Sub128(let immediate): immediate.emit(to: emit)
+        case .i64MulWideS(let immediate): immediate.emit(to: emit)
+        case .i64MulWideU(let immediate): immediate.emit(to: emit)
         case .i32AtomicLoad(let immediate): immediate.emit(to: emit)
         case .i64AtomicLoad(let immediate): immediate.emit(to: emit)
         case .i32AtomicLoad8U(let immediate): immediate.emit(to: emit)
@@ -7200,574 +7269,578 @@ extension Instruction {
         case .onEnter: return 454
         case .onExit: return 455
         case .breakpoint: return 456
-        case .i32AtomicLoad: return 457
-        case .i64AtomicLoad: return 458
-        case .i32AtomicLoad8U: return 459
-        case .i32AtomicLoad16U: return 460
-        case .i64AtomicLoad8U: return 461
-        case .i64AtomicLoad16U: return 462
-        case .i64AtomicLoad32U: return 463
-        case .i32AtomicStore: return 464
-        case .i64AtomicStore: return 465
-        case .i32AtomicStore8: return 466
-        case .i32AtomicStore16: return 467
-        case .i64AtomicStore8: return 468
-        case .i64AtomicStore16: return 469
-        case .i64AtomicStore32: return 470
-        case .i32AtomicRmwAdd: return 471
-        case .i64AtomicRmwAdd: return 472
-        case .i32AtomicRmwSub: return 473
-        case .i64AtomicRmwSub: return 474
-        case .i32AtomicRmwAnd: return 475
-        case .i64AtomicRmwAnd: return 476
-        case .i32AtomicRmwOr: return 477
-        case .i64AtomicRmwOr: return 478
-        case .i32AtomicRmwXor: return 479
-        case .i64AtomicRmwXor: return 480
-        case .i32AtomicRmwXchg: return 481
-        case .i64AtomicRmwXchg: return 482
-        case .i32AtomicRmw8AddU: return 483
-        case .i64AtomicRmw8AddU: return 484
-        case .i32AtomicRmw8SubU: return 485
-        case .i64AtomicRmw8SubU: return 486
-        case .i32AtomicRmw8AndU: return 487
-        case .i64AtomicRmw8AndU: return 488
-        case .i32AtomicRmw8OrU: return 489
-        case .i64AtomicRmw8OrU: return 490
-        case .i32AtomicRmw8XorU: return 491
-        case .i64AtomicRmw8XorU: return 492
-        case .i32AtomicRmw8XchgU: return 493
-        case .i64AtomicRmw8XchgU: return 494
-        case .i32AtomicRmw16AddU: return 495
-        case .i64AtomicRmw16AddU: return 496
-        case .i32AtomicRmw16SubU: return 497
-        case .i64AtomicRmw16SubU: return 498
-        case .i32AtomicRmw16AndU: return 499
-        case .i64AtomicRmw16AndU: return 500
-        case .i32AtomicRmw16OrU: return 501
-        case .i64AtomicRmw16OrU: return 502
-        case .i32AtomicRmw16XorU: return 503
-        case .i64AtomicRmw16XorU: return 504
-        case .i32AtomicRmw16XchgU: return 505
-        case .i64AtomicRmw16XchgU: return 506
-        case .i64AtomicRmw32AddU: return 507
-        case .i64AtomicRmw32SubU: return 508
-        case .i64AtomicRmw32AndU: return 509
-        case .i64AtomicRmw32OrU: return 510
-        case .i64AtomicRmw32XorU: return 511
-        case .i64AtomicRmw32XchgU: return 512
-        case .i32AtomicRmwCmpxchg: return 513
-        case .i64AtomicRmwCmpxchg: return 514
-        case .i32AtomicRmw8CmpxchgU: return 515
-        case .i32AtomicRmw16CmpxchgU: return 516
-        case .i64AtomicRmw8CmpxchgU: return 517
-        case .i64AtomicRmw16CmpxchgU: return 518
-        case .i64AtomicRmw32CmpxchgU: return 519
-        case .memoryAtomicWait32: return 520
-        case .memoryAtomicWait64: return 521
-        case .memoryAtomicNotify: return 522
-        case .atomicFence: return 523
-        case .throwTag: return 524
-        case .throwRef: return 525
-        case .catchHandlers: return 526
-        case .catchHandlersEnd: return 527
-        case .brIfI32Eq: return 528
-        case .brIfI32Ne: return 529
-        case .brIfI32LtS: return 530
-        case .brIfI32LtU: return 531
-        case .brIfI32GtS: return 532
-        case .brIfI32GtU: return 533
-        case .brIfI32LeS: return 534
-        case .brIfI32LeU: return 535
-        case .brIfI32GeS: return 536
-        case .brIfI32GeU: return 537
-        case .brIfI64Eq: return 538
-        case .brIfI64Ne: return 539
-        case .brIfI64LtS: return 540
-        case .brIfI64LtU: return 541
-        case .brIfI64GtS: return 542
-        case .brIfI64GtU: return 543
-        case .brIfI64LeS: return 544
-        case .brIfI64LeU: return 545
-        case .brIfI64GeS: return 546
-        case .brIfI64GeU: return 547
-        case .returnCrossInstance: return 548
-        case .memoryOutOfBoundsTrap: return 549
-        case .unalignedAtomicTrap: return 550
-        case .brIfF32Eq: return 551
-        case .brIfF32Ne: return 552
-        case .brIfF32Lt: return 553
-        case .brIfF32Le: return 554
-        case .brIfNotF32Lt: return 555
-        case .brIfNotF32Le: return 556
-        case .brIfF64Eq: return 557
-        case .brIfF64Ne: return 558
-        case .brIfF64Lt: return 559
-        case .brIfF64Le: return 560
-        case .brIfNotF64Lt: return 561
-        case .brIfNotF64Le: return 562
-        case .f32AddAdd: return 563
-        case .f32AddSub: return 564
-        case .f32AddMul: return 565
-        case .f32SubAdd: return 566
-        case .f32SubSub: return 567
-        case .f32SubMul: return 568
-        case .f32MulAdd: return 569
-        case .f32MulSub: return 570
-        case .f32MulMul: return 571
-        case .f64AddAdd: return 572
-        case .f64AddSub: return 573
-        case .f64AddMul: return 574
-        case .f64SubAdd: return 575
-        case .f64SubSub: return 576
-        case .f64SubMul: return 577
-        case .f64MulAdd: return 578
-        case .f64MulSub: return 579
-        case .f64MulMul: return 580
-        case .brIfI32And: return 581
-        case .brIfNotI32And: return 582
-        case .brIfI64And: return 583
-        case .brIfNotI64And: return 584
-        case .i32ShlAdd: return 585
-        case .i32MulAdd: return 586
-        case .i32AddAdd: return 587
-        case .i32AndAdd: return 588
-        case .i32ShrUAnd: return 589
-        case .i32OrAnd: return 590
-        case .i32ShrUAdd: return 591
-        case .i32SubAnd: return 592
-        case .i32ShlOr: return 593
-        case .i32AddAnd: return 594
-        case .i32ShrUOr: return 595
-        case .i32XorShrU: return 596
-        case .i32AddSub: return 597
-        case .i32XorShl: return 598
-        case .i32SubAdd: return 599
-        case .i32AndShl: return 600
-        case .i64XorRotl: return 601
-        case .i64MulAdd: return 602
-        case .i64ShlAnd: return 603
-        case .i64AndMul: return 604
-        case .i64ShlOr: return 605
-        case .i64XorAnd: return 606
-        case .i64MulXor: return 607
-        case .i64AndXor: return 608
-        case .i64RotlXor: return 609
-        case .i64SubAnd: return 610
-        case .i64XorXor: return 611
-        case .i64OrOr: return 612
-        case .i64ShrUAnd: return 613
-        case .i64AndAnd: return 614
-        case .i64XorMul: return 615
-        case .i64XorShrU: return 616
-        case .i32MulSubRev: return 617
-        case .i32AddToAcc: return 618
-        case .i32SubToAcc: return 619
-        case .i32MulToAcc: return 620
-        case .i32AndToAcc: return 621
-        case .i32OrToAcc: return 622
-        case .i32XorToAcc: return 623
-        case .i32ShlToAcc: return 624
-        case .i32ShrSToAcc: return 625
-        case .i32ShrUToAcc: return 626
-        case .i32RotlToAcc: return 627
-        case .i32RotrToAcc: return 628
-        case .i64AddToAcc: return 629
-        case .i64SubToAcc: return 630
-        case .i64MulToAcc: return 631
-        case .i64AndToAcc: return 632
-        case .i64OrToAcc: return 633
-        case .i64XorToAcc: return 634
-        case .i64ShlToAcc: return 635
-        case .i64ShrSToAcc: return 636
-        case .i64ShrUToAcc: return 637
-        case .i64RotlToAcc: return 638
-        case .i64RotrToAcc: return 639
-        case .i32AddFromAcc: return 640
-        case .i32SubFromAcc: return 641
-        case .i32MulFromAcc: return 642
-        case .i32AndFromAcc: return 643
-        case .i32OrFromAcc: return 644
-        case .i32XorFromAcc: return 645
-        case .i32ShlFromAcc: return 646
-        case .i32ShrSFromAcc: return 647
-        case .i32ShrUFromAcc: return 648
-        case .i32RotlFromAcc: return 649
-        case .i32RotrFromAcc: return 650
-        case .i64AddFromAcc: return 651
-        case .i64SubFromAcc: return 652
-        case .i64MulFromAcc: return 653
-        case .i64AndFromAcc: return 654
-        case .i64OrFromAcc: return 655
-        case .i64XorFromAcc: return 656
-        case .i64ShlFromAcc: return 657
-        case .i64ShrSFromAcc: return 658
-        case .i64ShrUFromAcc: return 659
-        case .i64RotlFromAcc: return 660
-        case .i64RotrFromAcc: return 661
-        case .i32AddInAcc: return 662
-        case .i32SubInAcc: return 663
-        case .i32MulInAcc: return 664
-        case .i32AndInAcc: return 665
-        case .i32OrInAcc: return 666
-        case .i32XorInAcc: return 667
-        case .i32ShlInAcc: return 668
-        case .i32ShrSInAcc: return 669
-        case .i32ShrUInAcc: return 670
-        case .i32RotlInAcc: return 671
-        case .i32RotrInAcc: return 672
-        case .i64AddInAcc: return 673
-        case .i64SubInAcc: return 674
-        case .i64MulInAcc: return 675
-        case .i64AndInAcc: return 676
-        case .i64OrInAcc: return 677
-        case .i64XorInAcc: return 678
-        case .i64ShlInAcc: return 679
-        case .i64ShrSInAcc: return 680
-        case .i64ShrUInAcc: return 681
-        case .i64RotlInAcc: return 682
-        case .i64RotrInAcc: return 683
-        case .brIfI32EqAcc: return 684
-        case .brIfI32NeAcc: return 685
-        case .brIfI32LtSAcc: return 686
-        case .brIfI32LtUAcc: return 687
-        case .brIfI32GtSAcc: return 688
-        case .brIfI32GtUAcc: return 689
-        case .brIfI32LeSAcc: return 690
-        case .brIfI32LeUAcc: return 691
-        case .brIfI32GeSAcc: return 692
-        case .brIfI32GeUAcc: return 693
-        case .brIfI64EqAcc: return 694
-        case .brIfI64NeAcc: return 695
-        case .brIfI64LtSAcc: return 696
-        case .brIfI64LtUAcc: return 697
-        case .brIfI64GtSAcc: return 698
-        case .brIfI64GtUAcc: return 699
-        case .brIfI64LeSAcc: return 700
-        case .brIfI64LeUAcc: return 701
-        case .brIfI64GeSAcc: return 702
-        case .brIfI64GeUAcc: return 703
-        case .brIfAcc: return 704
-        case .brIfNotAcc: return 705
-        case .globalGetToAcc: return 706
-        case .i32LoadToAcc: return 707
-        case .i64LoadToAcc: return 708
-        case .f32LoadToAcc: return 709
-        case .f64LoadToAcc: return 710
-        case .i32Load8SToAcc: return 711
-        case .i32Load8UToAcc: return 712
-        case .i32Load16SToAcc: return 713
-        case .i32Load16UToAcc: return 714
-        case .i64Load8SToAcc: return 715
-        case .i64Load8UToAcc: return 716
-        case .i64Load16SToAcc: return 717
-        case .i64Load16UToAcc: return 718
-        case .i64Load32SToAcc: return 719
-        case .i64Load32UToAcc: return 720
-        case .i32LoadFromAcc: return 721
-        case .i64LoadFromAcc: return 722
-        case .f32LoadFromAcc: return 723
-        case .f64LoadFromAcc: return 724
-        case .i32Load8SFromAcc: return 725
-        case .i32Load8UFromAcc: return 726
-        case .i32Load16SFromAcc: return 727
-        case .i32Load16UFromAcc: return 728
-        case .i64Load8SFromAcc: return 729
-        case .i64Load8UFromAcc: return 730
-        case .i64Load16SFromAcc: return 731
-        case .i64Load16UFromAcc: return 732
-        case .i64Load32SFromAcc: return 733
-        case .i64Load32UFromAcc: return 734
-        case .i32LoadInAcc: return 735
-        case .i64LoadInAcc: return 736
-        case .f32LoadInAcc: return 737
-        case .f64LoadInAcc: return 738
-        case .i32Load8SInAcc: return 739
-        case .i32Load8UInAcc: return 740
-        case .i32Load16SInAcc: return 741
-        case .i32Load16UInAcc: return 742
-        case .i64Load8SInAcc: return 743
-        case .i64Load8UInAcc: return 744
-        case .i64Load16SInAcc: return 745
-        case .i64Load16UInAcc: return 746
-        case .i64Load32SInAcc: return 747
-        case .i64Load32UInAcc: return 748
-        case .i32StoreFromAcc: return 749
-        case .i64StoreFromAcc: return 750
-        case .f32StoreFromAcc: return 751
-        case .f64StoreFromAcc: return 752
-        case .i32Store8FromAcc: return 753
-        case .i32Store16FromAcc: return 754
-        case .i64Store8FromAcc: return 755
-        case .i64Store16FromAcc: return 756
-        case .i64Store32FromAcc: return 757
-        case .i32StoreAddrFromAcc: return 758
-        case .i64StoreAddrFromAcc: return 759
-        case .f32StoreAddrFromAcc: return 760
-        case .f64StoreAddrFromAcc: return 761
-        case .i32Store8AddrFromAcc: return 762
-        case .i32Store16AddrFromAcc: return 763
-        case .i64Store8AddrFromAcc: return 764
-        case .i64Store16AddrFromAcc: return 765
-        case .i64Store32AddrFromAcc: return 766
-        case .f64AddToAcc: return 767
-        case .f64AddFromAcc: return 768
-        case .f64AddInAcc: return 769
-        case .f64SubToAcc: return 770
-        case .f64SubFromAcc: return 771
-        case .f64SubInAcc: return 772
-        case .f64SubFromAccRev: return 773
-        case .f64SubInAccRev: return 774
-        case .f64MulToAcc: return 775
-        case .f64MulFromAcc: return 776
-        case .f64MulInAcc: return 777
-        case .f64DivToAcc: return 778
-        case .f64DivFromAcc: return 779
-        case .f64DivInAcc: return 780
-        case .f64DivFromAccRev: return 781
-        case .f64DivInAccRev: return 782
-        case .f64AddAddToAcc: return 783
-        case .f64AddSubToAcc: return 784
-        case .f64AddMulToAcc: return 785
-        case .f64SubAddToAcc: return 786
-        case .f64SubSubToAcc: return 787
-        case .f64SubMulToAcc: return 788
-        case .f64MulAddToAcc: return 789
-        case .f64MulSubToAcc: return 790
-        case .f64MulMulToAcc: return 791
-        case .brIfF64EqAcc: return 792
-        case .brIfF64NeAcc: return 793
-        case .brIfF64LtAcc: return 794
-        case .brIfF64LeAcc: return 795
-        case .brIfF64GtAcc: return 796
-        case .brIfF64GeAcc: return 797
-        case .brIfNotF64LtAcc: return 798
-        case .brIfNotF64LeAcc: return 799
-        case .brIfNotF64GtAcc: return 800
-        case .brIfNotF64GeAcc: return 801
-        case .f64SqrtToAcc: return 802
-        case .f64LoadToFAcc: return 803
-        case .f64LoadFromAccToFAcc: return 804
-        case .f64StoreFromFAcc: return 805
-        case .i32AddImm: return 806
-        case .i32MulImm: return 807
-        case .i32AndImm: return 808
-        case .i32OrImm: return 809
-        case .i32XorImm: return 810
-        case .i32ShlImm: return 811
-        case .i32ShrSImm: return 812
-        case .i32ShrUImm: return 813
-        case .i32RotlImm: return 814
-        case .i32RotrImm: return 815
-        case .i64AddImm: return 816
-        case .i64MulImm: return 817
-        case .i64AndImm: return 818
-        case .i64OrImm: return 819
-        case .i64XorImm: return 820
-        case .i64ShlImm: return 821
-        case .i64ShrSImm: return 822
-        case .i64ShrUImm: return 823
-        case .i64RotlImm: return 824
-        case .i64RotrImm: return 825
-        case .i32EqImm: return 826
-        case .i32NeImm: return 827
-        case .i32LtSImm: return 828
-        case .i32LtUImm: return 829
-        case .i32GtSImm: return 830
-        case .i32GtUImm: return 831
-        case .i32LeSImm: return 832
-        case .i32LeUImm: return 833
-        case .i32GeSImm: return 834
-        case .i32GeUImm: return 835
-        case .i64EqImm: return 836
-        case .i64NeImm: return 837
-        case .i64LtSImm: return 838
-        case .i64LtUImm: return 839
-        case .i64GtSImm: return 840
-        case .i64GtUImm: return 841
-        case .i64LeSImm: return 842
-        case .i64LeUImm: return 843
-        case .i64GeSImm: return 844
-        case .i64GeUImm: return 845
-        case .brIfI32EqImm: return 846
-        case .brIfI32NeImm: return 847
-        case .brIfI32LtSImm: return 848
-        case .brIfI32LtUImm: return 849
-        case .brIfI32GtSImm: return 850
-        case .brIfI32GtUImm: return 851
-        case .brIfI32LeSImm: return 852
-        case .brIfI32LeUImm: return 853
-        case .brIfI32GeSImm: return 854
-        case .brIfI32GeUImm: return 855
-        case .brIfI64EqImm: return 856
-        case .brIfI64NeImm: return 857
-        case .brIfI64LtSImm: return 858
-        case .brIfI64LtUImm: return 859
-        case .brIfI64GtSImm: return 860
-        case .brIfI64GtUImm: return 861
-        case .brIfI64LeSImm: return 862
-        case .brIfI64LeUImm: return 863
-        case .brIfI64GeSImm: return 864
-        case .brIfI64GeUImm: return 865
-        case .brIfI32AndImm: return 866
-        case .brIfNotI32AndImm: return 867
-        case .brIfI64AndImm: return 868
-        case .brIfNotI64AndImm: return 869
-        case .i32AddImmToAcc: return 870
-        case .i32MulImmToAcc: return 871
-        case .i32AndImmToAcc: return 872
-        case .i32OrImmToAcc: return 873
-        case .i32XorImmToAcc: return 874
-        case .i32ShlImmToAcc: return 875
-        case .i32ShrSImmToAcc: return 876
-        case .i32ShrUImmToAcc: return 877
-        case .i32RotlImmToAcc: return 878
-        case .i32RotrImmToAcc: return 879
-        case .i64AddImmToAcc: return 880
-        case .i64MulImmToAcc: return 881
-        case .i64AndImmToAcc: return 882
-        case .i64OrImmToAcc: return 883
-        case .i64XorImmToAcc: return 884
-        case .i64ShlImmToAcc: return 885
-        case .i64ShrSImmToAcc: return 886
-        case .i64ShrUImmToAcc: return 887
-        case .i64RotlImmToAcc: return 888
-        case .i64RotrImmToAcc: return 889
-        case .i32AddToAccAndSlot: return 890
-        case .i32SubToAccAndSlot: return 891
-        case .i32MulToAccAndSlot: return 892
-        case .i32AndToAccAndSlot: return 893
-        case .i32OrToAccAndSlot: return 894
-        case .i32XorToAccAndSlot: return 895
-        case .i32ShlToAccAndSlot: return 896
-        case .i32ShrSToAccAndSlot: return 897
-        case .i32ShrUToAccAndSlot: return 898
-        case .i32RotlToAccAndSlot: return 899
-        case .i32RotrToAccAndSlot: return 900
-        case .i64AddToAccAndSlot: return 901
-        case .i64SubToAccAndSlot: return 902
-        case .i64MulToAccAndSlot: return 903
-        case .i64AndToAccAndSlot: return 904
-        case .i64OrToAccAndSlot: return 905
-        case .i64XorToAccAndSlot: return 906
-        case .i64ShlToAccAndSlot: return 907
-        case .i64ShrSToAccAndSlot: return 908
-        case .i64ShrUToAccAndSlot: return 909
-        case .i64RotlToAccAndSlot: return 910
-        case .i64RotrToAccAndSlot: return 911
-        case .i32AddImmToAccAndSlot: return 912
-        case .i32MulImmToAccAndSlot: return 913
-        case .i32AndImmToAccAndSlot: return 914
-        case .i32OrImmToAccAndSlot: return 915
-        case .i32XorImmToAccAndSlot: return 916
-        case .i32ShlImmToAccAndSlot: return 917
-        case .i32ShrSImmToAccAndSlot: return 918
-        case .i32ShrUImmToAccAndSlot: return 919
-        case .i32RotlImmToAccAndSlot: return 920
-        case .i32RotrImmToAccAndSlot: return 921
-        case .i64AddImmToAccAndSlot: return 922
-        case .i64MulImmToAccAndSlot: return 923
-        case .i64AndImmToAccAndSlot: return 924
-        case .i64OrImmToAccAndSlot: return 925
-        case .i64XorImmToAccAndSlot: return 926
-        case .i64ShlImmToAccAndSlot: return 927
-        case .i64ShrSImmToAccAndSlot: return 928
-        case .i64ShrUImmToAccAndSlot: return 929
-        case .i64RotlImmToAccAndSlot: return 930
-        case .i64RotrImmToAccAndSlot: return 931
-        case .i32LoadToAccAndSlot: return 932
-        case .i64LoadToAccAndSlot: return 933
-        case .f32LoadToAccAndSlot: return 934
-        case .f64LoadToAccAndSlot: return 935
-        case .i32Load8SToAccAndSlot: return 936
-        case .i32Load8UToAccAndSlot: return 937
-        case .i32Load16SToAccAndSlot: return 938
-        case .i32Load16UToAccAndSlot: return 939
-        case .i64Load8SToAccAndSlot: return 940
-        case .i64Load8UToAccAndSlot: return 941
-        case .i64Load16SToAccAndSlot: return 942
-        case .i64Load16UToAccAndSlot: return 943
-        case .i64Load32SToAccAndSlot: return 944
-        case .i64Load32UToAccAndSlot: return 945
-        case .copyStackAccToSlot: return 946
-        case .selectAcc: return 947
-        case .copyStack2: return 948
-        case .selectI32Eq: return 949
-        case .selectI32LtS: return 950
-        case .selectI32LtU: return 951
-        case .selectI32EqImm: return 952
-        case .selectI32LtSImm: return 953
-        case .selectI32LtUImm: return 954
-        case .selectI32GtSImm: return 955
-        case .selectI32GtUImm: return 956
-        case .selectI64Eq: return 957
-        case .selectI64LtS: return 958
-        case .selectI64LtU: return 959
-        case .selectI64EqImm: return 960
-        case .selectI64LtSImm: return 961
-        case .selectI64LtUImm: return 962
-        case .selectI64GtSImm: return 963
-        case .selectI64GtUImm: return 964
-        case .i32LoadWithCopy: return 965
-        case .i64LoadWithCopy: return 966
-        case .f32LoadWithCopy: return 967
-        case .f64LoadWithCopy: return 968
-        case .i32Load8SWithCopy: return 969
-        case .i32Load8UWithCopy: return 970
-        case .i32Load16SWithCopy: return 971
-        case .i32Load16UWithCopy: return 972
-        case .i64Load8SWithCopy: return 973
-        case .i64Load8UWithCopy: return 974
-        case .i64Load16SWithCopy: return 975
-        case .i64Load16UWithCopy: return 976
-        case .i64Load32SWithCopy: return 977
-        case .i64Load32UWithCopy: return 978
-        case .consumeFuel: return 979
-        case .outOfFuelTrap: return 980
-        case .checkEpoch: return 981
-        case .epochDeadlineTrap: return 982
-        case .callRef: return 983
-        case .returnCallRef: return 984
-        case .refAsNonNull: return 985
-        case .brIfNull: return 986
-        case .brIfNotNull: return 987
-        case .refI31: return 988
-        case .i31GetS: return 989
-        case .i31GetU: return 990
-        case .structNew: return 991
-        case .structNewDefault: return 992
-        case .structGet: return 993
-        case .structSet: return 994
-        case .arrayNew: return 995
-        case .arrayNewDefault: return 996
-        case .arrayNewFixed: return 997
-        case .arrayNewData: return 998
-        case .arrayNewElem: return 999
-        case .arrayGet: return 1000
-        case .arraySet: return 1001
-        case .arrayLen: return 1002
-        case .arrayFill: return 1003
-        case .arrayCopy: return 1004
-        case .arrayInitData: return 1005
-        case .arrayInitElem: return 1006
-        case .refTest: return 1007
-        case .refCast: return 1008
-        case .brIfCast: return 1009
-        case .brIfNotCast: return 1010
-        case .selectMemory: return 1011
-        default: return 1012  // .selectSharedMemory
+        case .i64Add128: return 457
+        case .i64Sub128: return 458
+        case .i64MulWideS: return 459
+        case .i64MulWideU: return 460
+        case .i32AtomicLoad: return 461
+        case .i64AtomicLoad: return 462
+        case .i32AtomicLoad8U: return 463
+        case .i32AtomicLoad16U: return 464
+        case .i64AtomicLoad8U: return 465
+        case .i64AtomicLoad16U: return 466
+        case .i64AtomicLoad32U: return 467
+        case .i32AtomicStore: return 468
+        case .i64AtomicStore: return 469
+        case .i32AtomicStore8: return 470
+        case .i32AtomicStore16: return 471
+        case .i64AtomicStore8: return 472
+        case .i64AtomicStore16: return 473
+        case .i64AtomicStore32: return 474
+        case .i32AtomicRmwAdd: return 475
+        case .i64AtomicRmwAdd: return 476
+        case .i32AtomicRmwSub: return 477
+        case .i64AtomicRmwSub: return 478
+        case .i32AtomicRmwAnd: return 479
+        case .i64AtomicRmwAnd: return 480
+        case .i32AtomicRmwOr: return 481
+        case .i64AtomicRmwOr: return 482
+        case .i32AtomicRmwXor: return 483
+        case .i64AtomicRmwXor: return 484
+        case .i32AtomicRmwXchg: return 485
+        case .i64AtomicRmwXchg: return 486
+        case .i32AtomicRmw8AddU: return 487
+        case .i64AtomicRmw8AddU: return 488
+        case .i32AtomicRmw8SubU: return 489
+        case .i64AtomicRmw8SubU: return 490
+        case .i32AtomicRmw8AndU: return 491
+        case .i64AtomicRmw8AndU: return 492
+        case .i32AtomicRmw8OrU: return 493
+        case .i64AtomicRmw8OrU: return 494
+        case .i32AtomicRmw8XorU: return 495
+        case .i64AtomicRmw8XorU: return 496
+        case .i32AtomicRmw8XchgU: return 497
+        case .i64AtomicRmw8XchgU: return 498
+        case .i32AtomicRmw16AddU: return 499
+        case .i64AtomicRmw16AddU: return 500
+        case .i32AtomicRmw16SubU: return 501
+        case .i64AtomicRmw16SubU: return 502
+        case .i32AtomicRmw16AndU: return 503
+        case .i64AtomicRmw16AndU: return 504
+        case .i32AtomicRmw16OrU: return 505
+        case .i64AtomicRmw16OrU: return 506
+        case .i32AtomicRmw16XorU: return 507
+        case .i64AtomicRmw16XorU: return 508
+        case .i32AtomicRmw16XchgU: return 509
+        case .i64AtomicRmw16XchgU: return 510
+        case .i64AtomicRmw32AddU: return 511
+        case .i64AtomicRmw32SubU: return 512
+        case .i64AtomicRmw32AndU: return 513
+        case .i64AtomicRmw32OrU: return 514
+        case .i64AtomicRmw32XorU: return 515
+        case .i64AtomicRmw32XchgU: return 516
+        case .i32AtomicRmwCmpxchg: return 517
+        case .i64AtomicRmwCmpxchg: return 518
+        case .i32AtomicRmw8CmpxchgU: return 519
+        case .i32AtomicRmw16CmpxchgU: return 520
+        case .i64AtomicRmw8CmpxchgU: return 521
+        case .i64AtomicRmw16CmpxchgU: return 522
+        case .i64AtomicRmw32CmpxchgU: return 523
+        case .memoryAtomicWait32: return 524
+        case .memoryAtomicWait64: return 525
+        case .memoryAtomicNotify: return 526
+        case .atomicFence: return 527
+        case .throwTag: return 528
+        case .throwRef: return 529
+        case .catchHandlers: return 530
+        case .catchHandlersEnd: return 531
+        case .brIfI32Eq: return 532
+        case .brIfI32Ne: return 533
+        case .brIfI32LtS: return 534
+        case .brIfI32LtU: return 535
+        case .brIfI32GtS: return 536
+        case .brIfI32GtU: return 537
+        case .brIfI32LeS: return 538
+        case .brIfI32LeU: return 539
+        case .brIfI32GeS: return 540
+        case .brIfI32GeU: return 541
+        case .brIfI64Eq: return 542
+        case .brIfI64Ne: return 543
+        case .brIfI64LtS: return 544
+        case .brIfI64LtU: return 545
+        case .brIfI64GtS: return 546
+        case .brIfI64GtU: return 547
+        case .brIfI64LeS: return 548
+        case .brIfI64LeU: return 549
+        case .brIfI64GeS: return 550
+        case .brIfI64GeU: return 551
+        case .returnCrossInstance: return 552
+        case .memoryOutOfBoundsTrap: return 553
+        case .unalignedAtomicTrap: return 554
+        case .brIfF32Eq: return 555
+        case .brIfF32Ne: return 556
+        case .brIfF32Lt: return 557
+        case .brIfF32Le: return 558
+        case .brIfNotF32Lt: return 559
+        case .brIfNotF32Le: return 560
+        case .brIfF64Eq: return 561
+        case .brIfF64Ne: return 562
+        case .brIfF64Lt: return 563
+        case .brIfF64Le: return 564
+        case .brIfNotF64Lt: return 565
+        case .brIfNotF64Le: return 566
+        case .f32AddAdd: return 567
+        case .f32AddSub: return 568
+        case .f32AddMul: return 569
+        case .f32SubAdd: return 570
+        case .f32SubSub: return 571
+        case .f32SubMul: return 572
+        case .f32MulAdd: return 573
+        case .f32MulSub: return 574
+        case .f32MulMul: return 575
+        case .f64AddAdd: return 576
+        case .f64AddSub: return 577
+        case .f64AddMul: return 578
+        case .f64SubAdd: return 579
+        case .f64SubSub: return 580
+        case .f64SubMul: return 581
+        case .f64MulAdd: return 582
+        case .f64MulSub: return 583
+        case .f64MulMul: return 584
+        case .brIfI32And: return 585
+        case .brIfNotI32And: return 586
+        case .brIfI64And: return 587
+        case .brIfNotI64And: return 588
+        case .i32ShlAdd: return 589
+        case .i32MulAdd: return 590
+        case .i32AddAdd: return 591
+        case .i32AndAdd: return 592
+        case .i32ShrUAnd: return 593
+        case .i32OrAnd: return 594
+        case .i32ShrUAdd: return 595
+        case .i32SubAnd: return 596
+        case .i32ShlOr: return 597
+        case .i32AddAnd: return 598
+        case .i32ShrUOr: return 599
+        case .i32XorShrU: return 600
+        case .i32AddSub: return 601
+        case .i32XorShl: return 602
+        case .i32SubAdd: return 603
+        case .i32AndShl: return 604
+        case .i64XorRotl: return 605
+        case .i64MulAdd: return 606
+        case .i64ShlAnd: return 607
+        case .i64AndMul: return 608
+        case .i64ShlOr: return 609
+        case .i64XorAnd: return 610
+        case .i64MulXor: return 611
+        case .i64AndXor: return 612
+        case .i64RotlXor: return 613
+        case .i64SubAnd: return 614
+        case .i64XorXor: return 615
+        case .i64OrOr: return 616
+        case .i64ShrUAnd: return 617
+        case .i64AndAnd: return 618
+        case .i64XorMul: return 619
+        case .i64XorShrU: return 620
+        case .i32MulSubRev: return 621
+        case .i32AddToAcc: return 622
+        case .i32SubToAcc: return 623
+        case .i32MulToAcc: return 624
+        case .i32AndToAcc: return 625
+        case .i32OrToAcc: return 626
+        case .i32XorToAcc: return 627
+        case .i32ShlToAcc: return 628
+        case .i32ShrSToAcc: return 629
+        case .i32ShrUToAcc: return 630
+        case .i32RotlToAcc: return 631
+        case .i32RotrToAcc: return 632
+        case .i64AddToAcc: return 633
+        case .i64SubToAcc: return 634
+        case .i64MulToAcc: return 635
+        case .i64AndToAcc: return 636
+        case .i64OrToAcc: return 637
+        case .i64XorToAcc: return 638
+        case .i64ShlToAcc: return 639
+        case .i64ShrSToAcc: return 640
+        case .i64ShrUToAcc: return 641
+        case .i64RotlToAcc: return 642
+        case .i64RotrToAcc: return 643
+        case .i32AddFromAcc: return 644
+        case .i32SubFromAcc: return 645
+        case .i32MulFromAcc: return 646
+        case .i32AndFromAcc: return 647
+        case .i32OrFromAcc: return 648
+        case .i32XorFromAcc: return 649
+        case .i32ShlFromAcc: return 650
+        case .i32ShrSFromAcc: return 651
+        case .i32ShrUFromAcc: return 652
+        case .i32RotlFromAcc: return 653
+        case .i32RotrFromAcc: return 654
+        case .i64AddFromAcc: return 655
+        case .i64SubFromAcc: return 656
+        case .i64MulFromAcc: return 657
+        case .i64AndFromAcc: return 658
+        case .i64OrFromAcc: return 659
+        case .i64XorFromAcc: return 660
+        case .i64ShlFromAcc: return 661
+        case .i64ShrSFromAcc: return 662
+        case .i64ShrUFromAcc: return 663
+        case .i64RotlFromAcc: return 664
+        case .i64RotrFromAcc: return 665
+        case .i32AddInAcc: return 666
+        case .i32SubInAcc: return 667
+        case .i32MulInAcc: return 668
+        case .i32AndInAcc: return 669
+        case .i32OrInAcc: return 670
+        case .i32XorInAcc: return 671
+        case .i32ShlInAcc: return 672
+        case .i32ShrSInAcc: return 673
+        case .i32ShrUInAcc: return 674
+        case .i32RotlInAcc: return 675
+        case .i32RotrInAcc: return 676
+        case .i64AddInAcc: return 677
+        case .i64SubInAcc: return 678
+        case .i64MulInAcc: return 679
+        case .i64AndInAcc: return 680
+        case .i64OrInAcc: return 681
+        case .i64XorInAcc: return 682
+        case .i64ShlInAcc: return 683
+        case .i64ShrSInAcc: return 684
+        case .i64ShrUInAcc: return 685
+        case .i64RotlInAcc: return 686
+        case .i64RotrInAcc: return 687
+        case .brIfI32EqAcc: return 688
+        case .brIfI32NeAcc: return 689
+        case .brIfI32LtSAcc: return 690
+        case .brIfI32LtUAcc: return 691
+        case .brIfI32GtSAcc: return 692
+        case .brIfI32GtUAcc: return 693
+        case .brIfI32LeSAcc: return 694
+        case .brIfI32LeUAcc: return 695
+        case .brIfI32GeSAcc: return 696
+        case .brIfI32GeUAcc: return 697
+        case .brIfI64EqAcc: return 698
+        case .brIfI64NeAcc: return 699
+        case .brIfI64LtSAcc: return 700
+        case .brIfI64LtUAcc: return 701
+        case .brIfI64GtSAcc: return 702
+        case .brIfI64GtUAcc: return 703
+        case .brIfI64LeSAcc: return 704
+        case .brIfI64LeUAcc: return 705
+        case .brIfI64GeSAcc: return 706
+        case .brIfI64GeUAcc: return 707
+        case .brIfAcc: return 708
+        case .brIfNotAcc: return 709
+        case .globalGetToAcc: return 710
+        case .i32LoadToAcc: return 711
+        case .i64LoadToAcc: return 712
+        case .f32LoadToAcc: return 713
+        case .f64LoadToAcc: return 714
+        case .i32Load8SToAcc: return 715
+        case .i32Load8UToAcc: return 716
+        case .i32Load16SToAcc: return 717
+        case .i32Load16UToAcc: return 718
+        case .i64Load8SToAcc: return 719
+        case .i64Load8UToAcc: return 720
+        case .i64Load16SToAcc: return 721
+        case .i64Load16UToAcc: return 722
+        case .i64Load32SToAcc: return 723
+        case .i64Load32UToAcc: return 724
+        case .i32LoadFromAcc: return 725
+        case .i64LoadFromAcc: return 726
+        case .f32LoadFromAcc: return 727
+        case .f64LoadFromAcc: return 728
+        case .i32Load8SFromAcc: return 729
+        case .i32Load8UFromAcc: return 730
+        case .i32Load16SFromAcc: return 731
+        case .i32Load16UFromAcc: return 732
+        case .i64Load8SFromAcc: return 733
+        case .i64Load8UFromAcc: return 734
+        case .i64Load16SFromAcc: return 735
+        case .i64Load16UFromAcc: return 736
+        case .i64Load32SFromAcc: return 737
+        case .i64Load32UFromAcc: return 738
+        case .i32LoadInAcc: return 739
+        case .i64LoadInAcc: return 740
+        case .f32LoadInAcc: return 741
+        case .f64LoadInAcc: return 742
+        case .i32Load8SInAcc: return 743
+        case .i32Load8UInAcc: return 744
+        case .i32Load16SInAcc: return 745
+        case .i32Load16UInAcc: return 746
+        case .i64Load8SInAcc: return 747
+        case .i64Load8UInAcc: return 748
+        case .i64Load16SInAcc: return 749
+        case .i64Load16UInAcc: return 750
+        case .i64Load32SInAcc: return 751
+        case .i64Load32UInAcc: return 752
+        case .i32StoreFromAcc: return 753
+        case .i64StoreFromAcc: return 754
+        case .f32StoreFromAcc: return 755
+        case .f64StoreFromAcc: return 756
+        case .i32Store8FromAcc: return 757
+        case .i32Store16FromAcc: return 758
+        case .i64Store8FromAcc: return 759
+        case .i64Store16FromAcc: return 760
+        case .i64Store32FromAcc: return 761
+        case .i32StoreAddrFromAcc: return 762
+        case .i64StoreAddrFromAcc: return 763
+        case .f32StoreAddrFromAcc: return 764
+        case .f64StoreAddrFromAcc: return 765
+        case .i32Store8AddrFromAcc: return 766
+        case .i32Store16AddrFromAcc: return 767
+        case .i64Store8AddrFromAcc: return 768
+        case .i64Store16AddrFromAcc: return 769
+        case .i64Store32AddrFromAcc: return 770
+        case .f64AddToAcc: return 771
+        case .f64AddFromAcc: return 772
+        case .f64AddInAcc: return 773
+        case .f64SubToAcc: return 774
+        case .f64SubFromAcc: return 775
+        case .f64SubInAcc: return 776
+        case .f64SubFromAccRev: return 777
+        case .f64SubInAccRev: return 778
+        case .f64MulToAcc: return 779
+        case .f64MulFromAcc: return 780
+        case .f64MulInAcc: return 781
+        case .f64DivToAcc: return 782
+        case .f64DivFromAcc: return 783
+        case .f64DivInAcc: return 784
+        case .f64DivFromAccRev: return 785
+        case .f64DivInAccRev: return 786
+        case .f64AddAddToAcc: return 787
+        case .f64AddSubToAcc: return 788
+        case .f64AddMulToAcc: return 789
+        case .f64SubAddToAcc: return 790
+        case .f64SubSubToAcc: return 791
+        case .f64SubMulToAcc: return 792
+        case .f64MulAddToAcc: return 793
+        case .f64MulSubToAcc: return 794
+        case .f64MulMulToAcc: return 795
+        case .brIfF64EqAcc: return 796
+        case .brIfF64NeAcc: return 797
+        case .brIfF64LtAcc: return 798
+        case .brIfF64LeAcc: return 799
+        case .brIfF64GtAcc: return 800
+        case .brIfF64GeAcc: return 801
+        case .brIfNotF64LtAcc: return 802
+        case .brIfNotF64LeAcc: return 803
+        case .brIfNotF64GtAcc: return 804
+        case .brIfNotF64GeAcc: return 805
+        case .f64SqrtToAcc: return 806
+        case .f64LoadToFAcc: return 807
+        case .f64LoadFromAccToFAcc: return 808
+        case .f64StoreFromFAcc: return 809
+        case .i32AddImm: return 810
+        case .i32MulImm: return 811
+        case .i32AndImm: return 812
+        case .i32OrImm: return 813
+        case .i32XorImm: return 814
+        case .i32ShlImm: return 815
+        case .i32ShrSImm: return 816
+        case .i32ShrUImm: return 817
+        case .i32RotlImm: return 818
+        case .i32RotrImm: return 819
+        case .i64AddImm: return 820
+        case .i64MulImm: return 821
+        case .i64AndImm: return 822
+        case .i64OrImm: return 823
+        case .i64XorImm: return 824
+        case .i64ShlImm: return 825
+        case .i64ShrSImm: return 826
+        case .i64ShrUImm: return 827
+        case .i64RotlImm: return 828
+        case .i64RotrImm: return 829
+        case .i32EqImm: return 830
+        case .i32NeImm: return 831
+        case .i32LtSImm: return 832
+        case .i32LtUImm: return 833
+        case .i32GtSImm: return 834
+        case .i32GtUImm: return 835
+        case .i32LeSImm: return 836
+        case .i32LeUImm: return 837
+        case .i32GeSImm: return 838
+        case .i32GeUImm: return 839
+        case .i64EqImm: return 840
+        case .i64NeImm: return 841
+        case .i64LtSImm: return 842
+        case .i64LtUImm: return 843
+        case .i64GtSImm: return 844
+        case .i64GtUImm: return 845
+        case .i64LeSImm: return 846
+        case .i64LeUImm: return 847
+        case .i64GeSImm: return 848
+        case .i64GeUImm: return 849
+        case .brIfI32EqImm: return 850
+        case .brIfI32NeImm: return 851
+        case .brIfI32LtSImm: return 852
+        case .brIfI32LtUImm: return 853
+        case .brIfI32GtSImm: return 854
+        case .brIfI32GtUImm: return 855
+        case .brIfI32LeSImm: return 856
+        case .brIfI32LeUImm: return 857
+        case .brIfI32GeSImm: return 858
+        case .brIfI32GeUImm: return 859
+        case .brIfI64EqImm: return 860
+        case .brIfI64NeImm: return 861
+        case .brIfI64LtSImm: return 862
+        case .brIfI64LtUImm: return 863
+        case .brIfI64GtSImm: return 864
+        case .brIfI64GtUImm: return 865
+        case .brIfI64LeSImm: return 866
+        case .brIfI64LeUImm: return 867
+        case .brIfI64GeSImm: return 868
+        case .brIfI64GeUImm: return 869
+        case .brIfI32AndImm: return 870
+        case .brIfNotI32AndImm: return 871
+        case .brIfI64AndImm: return 872
+        case .brIfNotI64AndImm: return 873
+        case .i32AddImmToAcc: return 874
+        case .i32MulImmToAcc: return 875
+        case .i32AndImmToAcc: return 876
+        case .i32OrImmToAcc: return 877
+        case .i32XorImmToAcc: return 878
+        case .i32ShlImmToAcc: return 879
+        case .i32ShrSImmToAcc: return 880
+        case .i32ShrUImmToAcc: return 881
+        case .i32RotlImmToAcc: return 882
+        case .i32RotrImmToAcc: return 883
+        case .i64AddImmToAcc: return 884
+        case .i64MulImmToAcc: return 885
+        case .i64AndImmToAcc: return 886
+        case .i64OrImmToAcc: return 887
+        case .i64XorImmToAcc: return 888
+        case .i64ShlImmToAcc: return 889
+        case .i64ShrSImmToAcc: return 890
+        case .i64ShrUImmToAcc: return 891
+        case .i64RotlImmToAcc: return 892
+        case .i64RotrImmToAcc: return 893
+        case .i32AddToAccAndSlot: return 894
+        case .i32SubToAccAndSlot: return 895
+        case .i32MulToAccAndSlot: return 896
+        case .i32AndToAccAndSlot: return 897
+        case .i32OrToAccAndSlot: return 898
+        case .i32XorToAccAndSlot: return 899
+        case .i32ShlToAccAndSlot: return 900
+        case .i32ShrSToAccAndSlot: return 901
+        case .i32ShrUToAccAndSlot: return 902
+        case .i32RotlToAccAndSlot: return 903
+        case .i32RotrToAccAndSlot: return 904
+        case .i64AddToAccAndSlot: return 905
+        case .i64SubToAccAndSlot: return 906
+        case .i64MulToAccAndSlot: return 907
+        case .i64AndToAccAndSlot: return 908
+        case .i64OrToAccAndSlot: return 909
+        case .i64XorToAccAndSlot: return 910
+        case .i64ShlToAccAndSlot: return 911
+        case .i64ShrSToAccAndSlot: return 912
+        case .i64ShrUToAccAndSlot: return 913
+        case .i64RotlToAccAndSlot: return 914
+        case .i64RotrToAccAndSlot: return 915
+        case .i32AddImmToAccAndSlot: return 916
+        case .i32MulImmToAccAndSlot: return 917
+        case .i32AndImmToAccAndSlot: return 918
+        case .i32OrImmToAccAndSlot: return 919
+        case .i32XorImmToAccAndSlot: return 920
+        case .i32ShlImmToAccAndSlot: return 921
+        case .i32ShrSImmToAccAndSlot: return 922
+        case .i32ShrUImmToAccAndSlot: return 923
+        case .i32RotlImmToAccAndSlot: return 924
+        case .i32RotrImmToAccAndSlot: return 925
+        case .i64AddImmToAccAndSlot: return 926
+        case .i64MulImmToAccAndSlot: return 927
+        case .i64AndImmToAccAndSlot: return 928
+        case .i64OrImmToAccAndSlot: return 929
+        case .i64XorImmToAccAndSlot: return 930
+        case .i64ShlImmToAccAndSlot: return 931
+        case .i64ShrSImmToAccAndSlot: return 932
+        case .i64ShrUImmToAccAndSlot: return 933
+        case .i64RotlImmToAccAndSlot: return 934
+        case .i64RotrImmToAccAndSlot: return 935
+        case .i32LoadToAccAndSlot: return 936
+        case .i64LoadToAccAndSlot: return 937
+        case .f32LoadToAccAndSlot: return 938
+        case .f64LoadToAccAndSlot: return 939
+        case .i32Load8SToAccAndSlot: return 940
+        case .i32Load8UToAccAndSlot: return 941
+        case .i32Load16SToAccAndSlot: return 942
+        case .i32Load16UToAccAndSlot: return 943
+        case .i64Load8SToAccAndSlot: return 944
+        case .i64Load8UToAccAndSlot: return 945
+        case .i64Load16SToAccAndSlot: return 946
+        case .i64Load16UToAccAndSlot: return 947
+        case .i64Load32SToAccAndSlot: return 948
+        case .i64Load32UToAccAndSlot: return 949
+        case .copyStackAccToSlot: return 950
+        case .selectAcc: return 951
+        case .copyStack2: return 952
+        case .selectI32Eq: return 953
+        case .selectI32LtS: return 954
+        case .selectI32LtU: return 955
+        case .selectI32EqImm: return 956
+        case .selectI32LtSImm: return 957
+        case .selectI32LtUImm: return 958
+        case .selectI32GtSImm: return 959
+        case .selectI32GtUImm: return 960
+        case .selectI64Eq: return 961
+        case .selectI64LtS: return 962
+        case .selectI64LtU: return 963
+        case .selectI64EqImm: return 964
+        case .selectI64LtSImm: return 965
+        case .selectI64LtUImm: return 966
+        case .selectI64GtSImm: return 967
+        case .selectI64GtUImm: return 968
+        case .i32LoadWithCopy: return 969
+        case .i64LoadWithCopy: return 970
+        case .f32LoadWithCopy: return 971
+        case .f64LoadWithCopy: return 972
+        case .i32Load8SWithCopy: return 973
+        case .i32Load8UWithCopy: return 974
+        case .i32Load16SWithCopy: return 975
+        case .i32Load16UWithCopy: return 976
+        case .i64Load8SWithCopy: return 977
+        case .i64Load8UWithCopy: return 978
+        case .i64Load16SWithCopy: return 979
+        case .i64Load16UWithCopy: return 980
+        case .i64Load32SWithCopy: return 981
+        case .i64Load32UWithCopy: return 982
+        case .consumeFuel: return 983
+        case .outOfFuelTrap: return 984
+        case .checkEpoch: return 985
+        case .epochDeadlineTrap: return 986
+        case .callRef: return 987
+        case .returnCallRef: return 988
+        case .refAsNonNull: return 989
+        case .brIfNull: return 990
+        case .brIfNotNull: return 991
+        case .refI31: return 992
+        case .i31GetS: return 993
+        case .i31GetU: return 994
+        case .structNew: return 995
+        case .structNewDefault: return 996
+        case .structGet: return 997
+        case .structSet: return 998
+        case .arrayNew: return 999
+        case .arrayNewDefault: return 1000
+        case .arrayNewFixed: return 1001
+        case .arrayNewData: return 1002
+        case .arrayNewElem: return 1003
+        case .arrayGet: return 1004
+        case .arraySet: return 1005
+        case .arrayLen: return 1006
+        case .arrayFill: return 1007
+        case .arrayCopy: return 1008
+        case .arrayInitData: return 1009
+        case .arrayInitElem: return 1010
+        case .refTest: return 1011
+        case .refCast: return 1012
+        case .brIfCast: return 1013
+        case .brIfNotCast: return 1014
+        case .selectMemory: return 1015
+        default: return 1016  // .selectSharedMemory
         }
     }
 }
 extension Instruction {
     /// The number of opcodes, trap pseudo-instructions included.
-    static let opcodeCount = 1013
+    static let opcodeCount = 1017
 
     /// Whether only the direct-threaded dispatcher implements this instruction;
     /// `Execution.doExecute` has no case for it.
     var isDirectThreadedOnly: Bool {
         switch opcodeID {
-        case 618, 619, 620, 621, 622, 623, 624, 625, 626, 627, 628, 629, 630, 631, 632, 633, 634, 635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 661, 662, 663, 664, 665, 666, 667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 699, 700, 701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716, 717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 730, 731, 732, 733, 734, 735, 736, 737, 738, 739, 740, 741, 742, 743, 744, 745, 746, 747, 748, 749, 750, 751, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 815, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833, 834, 835, 836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 846, 847, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865, 866, 867, 868, 869, 870, 871, 872, 873, 874, 875, 876, 877, 878, 879, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897, 898, 899, 900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912, 913, 914, 915, 916, 917, 918, 919, 920, 921, 922, 923, 924, 925, 926, 927, 928, 929, 930, 931, 932, 933, 934, 935, 936, 937, 938, 939, 940, 941, 942, 943, 944, 945, 946, 947, 948, 949, 950, 951, 952, 953, 954, 955, 956, 957, 958, 959, 960, 961, 962, 963, 964: return true
+        case 622, 623, 624, 625, 626, 627, 628, 629, 630, 631, 632, 633, 634, 635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 661, 662, 663, 664, 665, 666, 667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 699, 700, 701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716, 717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 730, 731, 732, 733, 734, 735, 736, 737, 738, 739, 740, 741, 742, 743, 744, 745, 746, 747, 748, 749, 750, 751, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 815, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833, 834, 835, 836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 846, 847, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865, 866, 867, 868, 869, 870, 871, 872, 873, 874, 875, 876, 877, 878, 879, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897, 898, 899, 900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912, 913, 914, 915, 916, 917, 918, 919, 920, 921, 922, 923, 924, 925, 926, 927, 928, 929, 930, 931, 932, 933, 934, 935, 936, 937, 938, 939, 940, 941, 942, 943, 944, 945, 946, 947, 948, 949, 950, 951, 952, 953, 954, 955, 956, 957, 958, 959, 960, 961, 962, 963, 964, 965, 966, 967, 968: return true
         default: return false
         }
     }
@@ -8241,562 +8314,566 @@ extension Instruction {
         case 454: return .onEnter(Instruction.OnEnterOperand.load(from: &pc))
         case 455: return .onExit(Instruction.OnExitOperand.load(from: &pc))
         case 456: return .breakpoint(NoOperand())
-        case 457: return .i32AtomicLoad(Instruction.LoadOperand.load(from: &pc))
-        case 458: return .i64AtomicLoad(Instruction.LoadOperand.load(from: &pc))
-        case 459: return .i32AtomicLoad8U(Instruction.LoadOperand.load(from: &pc))
-        case 460: return .i32AtomicLoad16U(Instruction.LoadOperand.load(from: &pc))
-        case 461: return .i64AtomicLoad8U(Instruction.LoadOperand.load(from: &pc))
-        case 462: return .i64AtomicLoad16U(Instruction.LoadOperand.load(from: &pc))
-        case 463: return .i64AtomicLoad32U(Instruction.LoadOperand.load(from: &pc))
-        case 464: return .i32AtomicStore(Instruction.StoreOperand.load(from: &pc))
-        case 465: return .i64AtomicStore(Instruction.StoreOperand.load(from: &pc))
-        case 466: return .i32AtomicStore8(Instruction.StoreOperand.load(from: &pc))
-        case 467: return .i32AtomicStore16(Instruction.StoreOperand.load(from: &pc))
-        case 468: return .i64AtomicStore8(Instruction.StoreOperand.load(from: &pc))
-        case 469: return .i64AtomicStore16(Instruction.StoreOperand.load(from: &pc))
-        case 470: return .i64AtomicStore32(Instruction.StoreOperand.load(from: &pc))
-        case 471: return .i32AtomicRmwAdd(Instruction.RmwOperand.load(from: &pc))
-        case 472: return .i64AtomicRmwAdd(Instruction.RmwOperand.load(from: &pc))
-        case 473: return .i32AtomicRmwSub(Instruction.RmwOperand.load(from: &pc))
-        case 474: return .i64AtomicRmwSub(Instruction.RmwOperand.load(from: &pc))
-        case 475: return .i32AtomicRmwAnd(Instruction.RmwOperand.load(from: &pc))
-        case 476: return .i64AtomicRmwAnd(Instruction.RmwOperand.load(from: &pc))
-        case 477: return .i32AtomicRmwOr(Instruction.RmwOperand.load(from: &pc))
-        case 478: return .i64AtomicRmwOr(Instruction.RmwOperand.load(from: &pc))
-        case 479: return .i32AtomicRmwXor(Instruction.RmwOperand.load(from: &pc))
-        case 480: return .i64AtomicRmwXor(Instruction.RmwOperand.load(from: &pc))
-        case 481: return .i32AtomicRmwXchg(Instruction.RmwOperand.load(from: &pc))
-        case 482: return .i64AtomicRmwXchg(Instruction.RmwOperand.load(from: &pc))
-        case 483: return .i32AtomicRmw8AddU(Instruction.RmwOperand.load(from: &pc))
-        case 484: return .i64AtomicRmw8AddU(Instruction.RmwOperand.load(from: &pc))
-        case 485: return .i32AtomicRmw8SubU(Instruction.RmwOperand.load(from: &pc))
-        case 486: return .i64AtomicRmw8SubU(Instruction.RmwOperand.load(from: &pc))
-        case 487: return .i32AtomicRmw8AndU(Instruction.RmwOperand.load(from: &pc))
-        case 488: return .i64AtomicRmw8AndU(Instruction.RmwOperand.load(from: &pc))
-        case 489: return .i32AtomicRmw8OrU(Instruction.RmwOperand.load(from: &pc))
-        case 490: return .i64AtomicRmw8OrU(Instruction.RmwOperand.load(from: &pc))
-        case 491: return .i32AtomicRmw8XorU(Instruction.RmwOperand.load(from: &pc))
-        case 492: return .i64AtomicRmw8XorU(Instruction.RmwOperand.load(from: &pc))
-        case 493: return .i32AtomicRmw8XchgU(Instruction.RmwOperand.load(from: &pc))
-        case 494: return .i64AtomicRmw8XchgU(Instruction.RmwOperand.load(from: &pc))
-        case 495: return .i32AtomicRmw16AddU(Instruction.RmwOperand.load(from: &pc))
-        case 496: return .i64AtomicRmw16AddU(Instruction.RmwOperand.load(from: &pc))
-        case 497: return .i32AtomicRmw16SubU(Instruction.RmwOperand.load(from: &pc))
-        case 498: return .i64AtomicRmw16SubU(Instruction.RmwOperand.load(from: &pc))
-        case 499: return .i32AtomicRmw16AndU(Instruction.RmwOperand.load(from: &pc))
-        case 500: return .i64AtomicRmw16AndU(Instruction.RmwOperand.load(from: &pc))
-        case 501: return .i32AtomicRmw16OrU(Instruction.RmwOperand.load(from: &pc))
-        case 502: return .i64AtomicRmw16OrU(Instruction.RmwOperand.load(from: &pc))
-        case 503: return .i32AtomicRmw16XorU(Instruction.RmwOperand.load(from: &pc))
-        case 504: return .i64AtomicRmw16XorU(Instruction.RmwOperand.load(from: &pc))
-        case 505: return .i32AtomicRmw16XchgU(Instruction.RmwOperand.load(from: &pc))
-        case 506: return .i64AtomicRmw16XchgU(Instruction.RmwOperand.load(from: &pc))
-        case 507: return .i64AtomicRmw32AddU(Instruction.RmwOperand.load(from: &pc))
-        case 508: return .i64AtomicRmw32SubU(Instruction.RmwOperand.load(from: &pc))
-        case 509: return .i64AtomicRmw32AndU(Instruction.RmwOperand.load(from: &pc))
-        case 510: return .i64AtomicRmw32OrU(Instruction.RmwOperand.load(from: &pc))
-        case 511: return .i64AtomicRmw32XorU(Instruction.RmwOperand.load(from: &pc))
-        case 512: return .i64AtomicRmw32XchgU(Instruction.RmwOperand.load(from: &pc))
-        case 513: return .i32AtomicRmwCmpxchg(Instruction.CmpxchgOperand.load(from: &pc))
-        case 514: return .i64AtomicRmwCmpxchg(Instruction.CmpxchgOperand.load(from: &pc))
-        case 515: return .i32AtomicRmw8CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
-        case 516: return .i32AtomicRmw16CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
-        case 517: return .i64AtomicRmw8CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
-        case 518: return .i64AtomicRmw16CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
-        case 519: return .i64AtomicRmw32CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
-        case 520: return .memoryAtomicWait32(Instruction.AtomicWaitOperand.load(from: &pc))
-        case 521: return .memoryAtomicWait64(Instruction.AtomicWaitOperand.load(from: &pc))
-        case 522: return .memoryAtomicNotify(Instruction.AtomicNotifyOperand.load(from: &pc))
-        case 523: return .atomicFence(NoOperand())
-        case 524: return .throwTag(Instruction.ThrowTagOperand.load(from: &pc))
-        case 525: return .throwRef(Instruction.ThrowRefOperand.load(from: &pc))
-        case 526: return .catchHandlers(Instruction.CatchHandlersOperand.load(from: &pc))
-        case 527: return .catchHandlersEnd(Instruction.CatchHandlersEndOperand.load(from: &pc))
-        case 528: return .brIfI32Eq(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 529: return .brIfI32Ne(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 530: return .brIfI32LtS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 531: return .brIfI32LtU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 532: return .brIfI32GtS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 533: return .brIfI32GtU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 534: return .brIfI32LeS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 535: return .brIfI32LeU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 536: return .brIfI32GeS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 537: return .brIfI32GeU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 538: return .brIfI64Eq(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 539: return .brIfI64Ne(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 540: return .brIfI64LtS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 541: return .brIfI64LtU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 542: return .brIfI64GtS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 543: return .brIfI64GtU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 544: return .brIfI64LeS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 545: return .brIfI64LeU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 546: return .brIfI64GeS(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 547: return .brIfI64GeU(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 548: return .returnCrossInstance(NoOperand())
-        case 549: return .memoryOutOfBoundsTrap(NoOperand())
-        case 550: return .unalignedAtomicTrap(NoOperand())
-        case 551: return .brIfF32Eq(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 552: return .brIfF32Ne(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 553: return .brIfF32Lt(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 554: return .brIfF32Le(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 555: return .brIfNotF32Lt(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 556: return .brIfNotF32Le(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 557: return .brIfF64Eq(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 558: return .brIfF64Ne(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 559: return .brIfF64Lt(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 560: return .brIfF64Le(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 561: return .brIfNotF64Lt(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 562: return .brIfNotF64Le(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 563: return .f32AddAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 564: return .f32AddSub(Instruction.BinBinOperand.load(from: &pc))
-        case 565: return .f32AddMul(Instruction.BinBinOperand.load(from: &pc))
-        case 566: return .f32SubAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 567: return .f32SubSub(Instruction.BinBinOperand.load(from: &pc))
-        case 568: return .f32SubMul(Instruction.BinBinOperand.load(from: &pc))
-        case 569: return .f32MulAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 570: return .f32MulSub(Instruction.BinBinOperand.load(from: &pc))
-        case 571: return .f32MulMul(Instruction.BinBinOperand.load(from: &pc))
-        case 572: return .f64AddAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 573: return .f64AddSub(Instruction.BinBinOperand.load(from: &pc))
-        case 574: return .f64AddMul(Instruction.BinBinOperand.load(from: &pc))
-        case 575: return .f64SubAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 576: return .f64SubSub(Instruction.BinBinOperand.load(from: &pc))
-        case 577: return .f64SubMul(Instruction.BinBinOperand.load(from: &pc))
-        case 578: return .f64MulAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 579: return .f64MulSub(Instruction.BinBinOperand.load(from: &pc))
-        case 580: return .f64MulMul(Instruction.BinBinOperand.load(from: &pc))
-        case 581: return .brIfI32And(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 582: return .brIfNotI32And(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 583: return .brIfI64And(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 584: return .brIfNotI64And(Instruction.BrIfCmpOperand.load(from: &pc))
-        case 585: return .i32ShlAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 586: return .i32MulAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 587: return .i32AddAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 588: return .i32AndAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 589: return .i32ShrUAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 590: return .i32OrAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 591: return .i32ShrUAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 592: return .i32SubAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 593: return .i32ShlOr(Instruction.BinBinOperand.load(from: &pc))
-        case 594: return .i32AddAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 595: return .i32ShrUOr(Instruction.BinBinOperand.load(from: &pc))
-        case 596: return .i32XorShrU(Instruction.BinBinOperand.load(from: &pc))
-        case 597: return .i32AddSub(Instruction.BinBinOperand.load(from: &pc))
-        case 598: return .i32XorShl(Instruction.BinBinOperand.load(from: &pc))
-        case 599: return .i32SubAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 600: return .i32AndShl(Instruction.BinBinOperand.load(from: &pc))
-        case 601: return .i64XorRotl(Instruction.BinBinOperand.load(from: &pc))
-        case 602: return .i64MulAdd(Instruction.BinBinOperand.load(from: &pc))
-        case 603: return .i64ShlAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 604: return .i64AndMul(Instruction.BinBinOperand.load(from: &pc))
-        case 605: return .i64ShlOr(Instruction.BinBinOperand.load(from: &pc))
-        case 606: return .i64XorAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 607: return .i64MulXor(Instruction.BinBinOperand.load(from: &pc))
-        case 608: return .i64AndXor(Instruction.BinBinOperand.load(from: &pc))
-        case 609: return .i64RotlXor(Instruction.BinBinOperand.load(from: &pc))
-        case 610: return .i64SubAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 611: return .i64XorXor(Instruction.BinBinOperand.load(from: &pc))
-        case 612: return .i64OrOr(Instruction.BinBinOperand.load(from: &pc))
-        case 613: return .i64ShrUAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 614: return .i64AndAnd(Instruction.BinBinOperand.load(from: &pc))
-        case 615: return .i64XorMul(Instruction.BinBinOperand.load(from: &pc))
-        case 616: return .i64XorShrU(Instruction.BinBinOperand.load(from: &pc))
-        case 617: return .i32MulSubRev(Instruction.BinBinOperand.load(from: &pc))
-        case 618: return .i32AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 619: return .i32SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 620: return .i32MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 621: return .i32AndToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 622: return .i32OrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 623: return .i32XorToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 624: return .i32ShlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 625: return .i32ShrSToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 626: return .i32ShrUToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 627: return .i32RotlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 628: return .i32RotrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 629: return .i64AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 630: return .i64SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 631: return .i64MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 632: return .i64AndToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 633: return .i64OrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 634: return .i64XorToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 635: return .i64ShlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 636: return .i64ShrSToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 637: return .i64ShrUToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 638: return .i64RotlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 639: return .i64RotrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 640: return .i32AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 641: return .i32SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 642: return .i32MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 643: return .i32AndFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 644: return .i32OrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 645: return .i32XorFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 646: return .i32ShlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 647: return .i32ShrSFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 648: return .i32ShrUFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 649: return .i32RotlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 650: return .i32RotrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 651: return .i64AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 652: return .i64SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 653: return .i64MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 654: return .i64AndFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 655: return .i64OrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 656: return .i64XorFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 657: return .i64ShlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 658: return .i64ShrSFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 659: return .i64ShrUFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 660: return .i64RotlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 661: return .i64RotrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 662: return .i32AddInAcc(Instruction.AccOperand.load(from: &pc))
-        case 663: return .i32SubInAcc(Instruction.AccOperand.load(from: &pc))
-        case 664: return .i32MulInAcc(Instruction.AccOperand.load(from: &pc))
-        case 665: return .i32AndInAcc(Instruction.AccOperand.load(from: &pc))
-        case 666: return .i32OrInAcc(Instruction.AccOperand.load(from: &pc))
-        case 667: return .i32XorInAcc(Instruction.AccOperand.load(from: &pc))
-        case 668: return .i32ShlInAcc(Instruction.AccOperand.load(from: &pc))
-        case 669: return .i32ShrSInAcc(Instruction.AccOperand.load(from: &pc))
-        case 670: return .i32ShrUInAcc(Instruction.AccOperand.load(from: &pc))
-        case 671: return .i32RotlInAcc(Instruction.AccOperand.load(from: &pc))
-        case 672: return .i32RotrInAcc(Instruction.AccOperand.load(from: &pc))
-        case 673: return .i64AddInAcc(Instruction.AccOperand.load(from: &pc))
-        case 674: return .i64SubInAcc(Instruction.AccOperand.load(from: &pc))
-        case 675: return .i64MulInAcc(Instruction.AccOperand.load(from: &pc))
-        case 676: return .i64AndInAcc(Instruction.AccOperand.load(from: &pc))
-        case 677: return .i64OrInAcc(Instruction.AccOperand.load(from: &pc))
-        case 678: return .i64XorInAcc(Instruction.AccOperand.load(from: &pc))
-        case 679: return .i64ShlInAcc(Instruction.AccOperand.load(from: &pc))
-        case 680: return .i64ShrSInAcc(Instruction.AccOperand.load(from: &pc))
-        case 681: return .i64ShrUInAcc(Instruction.AccOperand.load(from: &pc))
-        case 682: return .i64RotlInAcc(Instruction.AccOperand.load(from: &pc))
-        case 683: return .i64RotrInAcc(Instruction.AccOperand.load(from: &pc))
-        case 684: return .brIfI32EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 685: return .brIfI32NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 686: return .brIfI32LtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 687: return .brIfI32LtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 688: return .brIfI32GtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 689: return .brIfI32GtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 690: return .brIfI32LeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 691: return .brIfI32LeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 692: return .brIfI32GeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 693: return .brIfI32GeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 694: return .brIfI64EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 695: return .brIfI64NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 696: return .brIfI64LtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 697: return .brIfI64LtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 698: return .brIfI64GtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 699: return .brIfI64GtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 700: return .brIfI64LeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 701: return .brIfI64LeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 702: return .brIfI64GeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 703: return .brIfI64GeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 704: return .brIfAcc(Instruction.BrIfAccOperand.load(from: &pc))
-        case 705: return .brIfNotAcc(Instruction.BrIfAccOperand.load(from: &pc))
-        case 706: return .globalGetToAcc(Instruction.GlobalOperand.load(from: &pc))
-        case 707: return .i32LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 708: return .i64LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 709: return .f32LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 710: return .f64LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 711: return .i32Load8SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 712: return .i32Load8UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 713: return .i32Load16SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 714: return .i32Load16UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 715: return .i64Load8SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 716: return .i64Load8UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 717: return .i64Load16SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 718: return .i64Load16UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 719: return .i64Load32SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 720: return .i64Load32UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 721: return .i32LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 722: return .i64LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 723: return .f32LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 724: return .f64LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 725: return .i32Load8SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 726: return .i32Load8UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 727: return .i32Load16SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 728: return .i32Load16UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 729: return .i64Load8SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 730: return .i64Load8UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 731: return .i64Load16SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 732: return .i64Load16UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 733: return .i64Load32SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 734: return .i64Load32UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
-        case 735: return .i32LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 736: return .i64LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 737: return .f32LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 738: return .f64LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 739: return .i32Load8SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 740: return .i32Load8UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 741: return .i32Load16SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 742: return .i32Load16UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 743: return .i64Load8SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 744: return .i64Load8UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 745: return .i64Load16SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 746: return .i64Load16UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 747: return .i64Load32SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 748: return .i64Load32UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 749: return .i32StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 750: return .i64StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 751: return .f32StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 752: return .f64StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 753: return .i32Store8FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 754: return .i32Store16FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 755: return .i64Store8FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 756: return .i64Store16FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 757: return .i64Store32FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 758: return .i32StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 759: return .i64StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 760: return .f32StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 761: return .f64StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 762: return .i32Store8AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 763: return .i32Store16AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 764: return .i64Store8AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 765: return .i64Store16AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 766: return .i64Store32AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
-        case 767: return .f64AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 768: return .f64AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 769: return .f64AddInAcc(Instruction.AccOperand.load(from: &pc))
-        case 770: return .f64SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 771: return .f64SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 772: return .f64SubInAcc(Instruction.AccOperand.load(from: &pc))
-        case 773: return .f64SubFromAccRev(Instruction.AccUnaryOperand.load(from: &pc))
-        case 774: return .f64SubInAccRev(Instruction.AccOperand.load(from: &pc))
-        case 775: return .f64MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 776: return .f64MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 777: return .f64MulInAcc(Instruction.AccOperand.load(from: &pc))
-        case 778: return .f64DivToAcc(Instruction.AccBinaryOperand.load(from: &pc))
-        case 779: return .f64DivFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
-        case 780: return .f64DivInAcc(Instruction.AccOperand.load(from: &pc))
-        case 781: return .f64DivFromAccRev(Instruction.AccUnaryOperand.load(from: &pc))
-        case 782: return .f64DivInAccRev(Instruction.AccOperand.load(from: &pc))
-        case 783: return .f64AddAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 784: return .f64AddSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 785: return .f64AddMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 786: return .f64SubAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 787: return .f64SubSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 788: return .f64SubMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 789: return .f64MulAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 790: return .f64MulSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 791: return .f64MulMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
-        case 792: return .brIfF64EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 793: return .brIfF64NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 794: return .brIfF64LtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 795: return .brIfF64LeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 796: return .brIfF64GtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 797: return .brIfF64GeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 798: return .brIfNotF64LtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 799: return .brIfNotF64LeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 800: return .brIfNotF64GtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 801: return .brIfNotF64GeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
-        case 802: return .f64SqrtToAcc(Instruction.AccOperand.load(from: &pc))
-        case 803: return .f64LoadToFAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 804: return .f64LoadFromAccToFAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
-        case 805: return .f64StoreFromFAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
-        case 806: return .i32AddImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 807: return .i32MulImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 808: return .i32AndImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 809: return .i32OrImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 810: return .i32XorImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 811: return .i32ShlImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 812: return .i32ShrSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 813: return .i32ShrUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 814: return .i32RotlImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 815: return .i32RotrImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 816: return .i64AddImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 817: return .i64MulImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 818: return .i64AndImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 819: return .i64OrImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 820: return .i64XorImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 821: return .i64ShlImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 822: return .i64ShrSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 823: return .i64ShrUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 824: return .i64RotlImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 825: return .i64RotrImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 826: return .i32EqImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 827: return .i32NeImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 828: return .i32LtSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 829: return .i32LtUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 830: return .i32GtSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 831: return .i32GtUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 832: return .i32LeSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 833: return .i32LeUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 834: return .i32GeSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 835: return .i32GeUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 836: return .i64EqImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 837: return .i64NeImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 838: return .i64LtSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 839: return .i64LtUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 840: return .i64GtSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 841: return .i64GtUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 842: return .i64LeSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 843: return .i64LeUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 844: return .i64GeSImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 845: return .i64GeUImm(Instruction.BinaryImmOperand.load(from: &pc))
-        case 846: return .brIfI32EqImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 847: return .brIfI32NeImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 848: return .brIfI32LtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 849: return .brIfI32LtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 850: return .brIfI32GtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 851: return .brIfI32GtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 852: return .brIfI32LeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 853: return .brIfI32LeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 854: return .brIfI32GeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 855: return .brIfI32GeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 856: return .brIfI64EqImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 857: return .brIfI64NeImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 858: return .brIfI64LtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 859: return .brIfI64LtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 860: return .brIfI64GtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 861: return .brIfI64GtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 862: return .brIfI64LeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 863: return .brIfI64LeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 864: return .brIfI64GeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 865: return .brIfI64GeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 866: return .brIfI32AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 867: return .brIfNotI32AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 868: return .brIfI64AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 869: return .brIfNotI64AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
-        case 870: return .i32AddImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 871: return .i32MulImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 872: return .i32AndImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 873: return .i32OrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 874: return .i32XorImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 875: return .i32ShlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 876: return .i32ShrSImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 877: return .i32ShrUImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 878: return .i32RotlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 879: return .i32RotrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 880: return .i64AddImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 881: return .i64MulImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 882: return .i64AndImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 883: return .i64OrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 884: return .i64XorImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 885: return .i64ShlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 886: return .i64ShrSImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 887: return .i64ShrUImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 888: return .i64RotlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 889: return .i64RotrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
-        case 890: return .i32AddToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 891: return .i32SubToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 892: return .i32MulToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 893: return .i32AndToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 894: return .i32OrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 895: return .i32XorToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 896: return .i32ShlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 897: return .i32ShrSToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 898: return .i32ShrUToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 899: return .i32RotlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 900: return .i32RotrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 901: return .i64AddToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 902: return .i64SubToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 903: return .i64MulToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 904: return .i64AndToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 905: return .i64OrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 906: return .i64XorToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 907: return .i64ShlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 908: return .i64ShrSToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 909: return .i64ShrUToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 910: return .i64RotlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 911: return .i64RotrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
-        case 912: return .i32AddImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 913: return .i32MulImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 914: return .i32AndImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 915: return .i32OrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 916: return .i32XorImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 917: return .i32ShlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 918: return .i32ShrSImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 919: return .i32ShrUImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 920: return .i32RotlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 921: return .i32RotrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 922: return .i64AddImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 923: return .i64MulImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 924: return .i64AndImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 925: return .i64OrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 926: return .i64XorImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 927: return .i64ShlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 928: return .i64ShrSImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 929: return .i64ShrUImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 930: return .i64RotlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 931: return .i64RotrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
-        case 932: return .i32LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 933: return .i64LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 934: return .f32LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 935: return .f64LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 936: return .i32Load8SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 937: return .i32Load8UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 938: return .i32Load16SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 939: return .i32Load16UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 940: return .i64Load8SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 941: return .i64Load8UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 942: return .i64Load16SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 943: return .i64Load16UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 944: return .i64Load32SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 945: return .i64Load32UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
-        case 946: return .copyStackAccToSlot(Instruction.CopyStackAccToSlotOperand.load(from: &pc))
-        case 947: return .selectAcc(Instruction.SelectAccOperand.load(from: &pc))
-        case 948: return .copyStack2(Instruction.CopyStack2Operand.load(from: &pc))
-        case 949: return .selectI32Eq(Instruction.SelectCmpOperand.load(from: &pc))
-        case 950: return .selectI32LtS(Instruction.SelectCmpOperand.load(from: &pc))
-        case 951: return .selectI32LtU(Instruction.SelectCmpOperand.load(from: &pc))
-        case 952: return .selectI32EqImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 953: return .selectI32LtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 954: return .selectI32LtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 955: return .selectI32GtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 956: return .selectI32GtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 957: return .selectI64Eq(Instruction.SelectCmpOperand.load(from: &pc))
-        case 958: return .selectI64LtS(Instruction.SelectCmpOperand.load(from: &pc))
-        case 959: return .selectI64LtU(Instruction.SelectCmpOperand.load(from: &pc))
-        case 960: return .selectI64EqImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 961: return .selectI64LtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 962: return .selectI64LtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 963: return .selectI64GtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 964: return .selectI64GtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
-        case 965: return .i32LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 966: return .i64LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 967: return .f32LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 968: return .f64LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 969: return .i32Load8SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 970: return .i32Load8UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 971: return .i32Load16SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 972: return .i32Load16UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 973: return .i64Load8SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 974: return .i64Load8UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 975: return .i64Load16SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 976: return .i64Load16UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 977: return .i64Load32SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 978: return .i64Load32UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
-        case 979: return .consumeFuel(Instruction.ConsumeFuelOperand.load(from: &pc))
-        case 980: return .outOfFuelTrap(NoOperand())
-        case 981: return .checkEpoch(NoOperand())
-        case 982: return .epochDeadlineTrap(NoOperand())
-        case 983: return .callRef(Instruction.CallRefOperand.load(from: &pc))
-        case 984: return .returnCallRef(Instruction.ReturnCallRefOperand.load(from: &pc))
-        case 985: return .refAsNonNull(Instruction.RefAsNonNullOperand.load(from: &pc))
-        case 986: return .brIfNull(Instruction.BrIfOperand.load(from: &pc))
-        case 987: return .brIfNotNull(Instruction.BrIfOperand.load(from: &pc))
-        case 988: return .refI31(Instruction.RefI31Operand.load(from: &pc))
-        case 989: return .i31GetS(Instruction.I31GetSOperand.load(from: &pc))
-        case 990: return .i31GetU(Instruction.I31GetUOperand.load(from: &pc))
-        case 991: return .structNew(Instruction.StructNewOperand.load(from: &pc))
-        case 992: return .structNewDefault(Instruction.StructNewDefaultOperand.load(from: &pc))
-        case 993: return .structGet(Instruction.StructGetOperand.load(from: &pc))
-        case 994: return .structSet(Instruction.StructSetOperand.load(from: &pc))
-        case 995: return .arrayNew(Instruction.ArrayNewOperand.load(from: &pc))
-        case 996: return .arrayNewDefault(Instruction.ArrayNewDefaultOperand.load(from: &pc))
-        case 997: return .arrayNewFixed(Instruction.ArrayNewFixedOperand.load(from: &pc))
-        case 998: return .arrayNewData(Instruction.ArrayNewDataOperand.load(from: &pc))
-        case 999: return .arrayNewElem(Instruction.ArrayNewElemOperand.load(from: &pc))
-        case 1000: return .arrayGet(Instruction.ArrayGetOperand.load(from: &pc))
-        case 1001: return .arraySet(Instruction.ArraySetOperand.load(from: &pc))
-        case 1002: return .arrayLen(Instruction.ArrayLenOperand.load(from: &pc))
-        case 1003: return .arrayFill(Instruction.ArrayFillOperand.load(from: &pc))
-        case 1004: return .arrayCopy(Instruction.ArrayCopyOperand.load(from: &pc))
-        case 1005: return .arrayInitData(Instruction.ArrayInitDataOperand.load(from: &pc))
-        case 1006: return .arrayInitElem(Instruction.ArrayInitElemOperand.load(from: &pc))
-        case 1007: return .refTest(Instruction.RefTestOperand.load(from: &pc))
-        case 1008: return .refCast(Instruction.RefCastOperand.load(from: &pc))
-        case 1009: return .brIfCast(Instruction.BrIfCastOperand.load(from: &pc))
-        case 1010: return .brIfNotCast(Instruction.BrIfNotCastOperand.load(from: &pc))
-        case 1011: return .selectMemory(Instruction.SelectMemoryOperand.load(from: &pc))
-        case 1012: return .selectSharedMemory(Instruction.SelectSharedMemoryOperand.load(from: &pc))
+        case 457: return .i64Add128(Instruction.WideArithmeticOperand.load(from: &pc))
+        case 458: return .i64Sub128(Instruction.WideArithmeticOperand.load(from: &pc))
+        case 459: return .i64MulWideS(Instruction.MulWideOperand.load(from: &pc))
+        case 460: return .i64MulWideU(Instruction.MulWideOperand.load(from: &pc))
+        case 461: return .i32AtomicLoad(Instruction.LoadOperand.load(from: &pc))
+        case 462: return .i64AtomicLoad(Instruction.LoadOperand.load(from: &pc))
+        case 463: return .i32AtomicLoad8U(Instruction.LoadOperand.load(from: &pc))
+        case 464: return .i32AtomicLoad16U(Instruction.LoadOperand.load(from: &pc))
+        case 465: return .i64AtomicLoad8U(Instruction.LoadOperand.load(from: &pc))
+        case 466: return .i64AtomicLoad16U(Instruction.LoadOperand.load(from: &pc))
+        case 467: return .i64AtomicLoad32U(Instruction.LoadOperand.load(from: &pc))
+        case 468: return .i32AtomicStore(Instruction.StoreOperand.load(from: &pc))
+        case 469: return .i64AtomicStore(Instruction.StoreOperand.load(from: &pc))
+        case 470: return .i32AtomicStore8(Instruction.StoreOperand.load(from: &pc))
+        case 471: return .i32AtomicStore16(Instruction.StoreOperand.load(from: &pc))
+        case 472: return .i64AtomicStore8(Instruction.StoreOperand.load(from: &pc))
+        case 473: return .i64AtomicStore16(Instruction.StoreOperand.load(from: &pc))
+        case 474: return .i64AtomicStore32(Instruction.StoreOperand.load(from: &pc))
+        case 475: return .i32AtomicRmwAdd(Instruction.RmwOperand.load(from: &pc))
+        case 476: return .i64AtomicRmwAdd(Instruction.RmwOperand.load(from: &pc))
+        case 477: return .i32AtomicRmwSub(Instruction.RmwOperand.load(from: &pc))
+        case 478: return .i64AtomicRmwSub(Instruction.RmwOperand.load(from: &pc))
+        case 479: return .i32AtomicRmwAnd(Instruction.RmwOperand.load(from: &pc))
+        case 480: return .i64AtomicRmwAnd(Instruction.RmwOperand.load(from: &pc))
+        case 481: return .i32AtomicRmwOr(Instruction.RmwOperand.load(from: &pc))
+        case 482: return .i64AtomicRmwOr(Instruction.RmwOperand.load(from: &pc))
+        case 483: return .i32AtomicRmwXor(Instruction.RmwOperand.load(from: &pc))
+        case 484: return .i64AtomicRmwXor(Instruction.RmwOperand.load(from: &pc))
+        case 485: return .i32AtomicRmwXchg(Instruction.RmwOperand.load(from: &pc))
+        case 486: return .i64AtomicRmwXchg(Instruction.RmwOperand.load(from: &pc))
+        case 487: return .i32AtomicRmw8AddU(Instruction.RmwOperand.load(from: &pc))
+        case 488: return .i64AtomicRmw8AddU(Instruction.RmwOperand.load(from: &pc))
+        case 489: return .i32AtomicRmw8SubU(Instruction.RmwOperand.load(from: &pc))
+        case 490: return .i64AtomicRmw8SubU(Instruction.RmwOperand.load(from: &pc))
+        case 491: return .i32AtomicRmw8AndU(Instruction.RmwOperand.load(from: &pc))
+        case 492: return .i64AtomicRmw8AndU(Instruction.RmwOperand.load(from: &pc))
+        case 493: return .i32AtomicRmw8OrU(Instruction.RmwOperand.load(from: &pc))
+        case 494: return .i64AtomicRmw8OrU(Instruction.RmwOperand.load(from: &pc))
+        case 495: return .i32AtomicRmw8XorU(Instruction.RmwOperand.load(from: &pc))
+        case 496: return .i64AtomicRmw8XorU(Instruction.RmwOperand.load(from: &pc))
+        case 497: return .i32AtomicRmw8XchgU(Instruction.RmwOperand.load(from: &pc))
+        case 498: return .i64AtomicRmw8XchgU(Instruction.RmwOperand.load(from: &pc))
+        case 499: return .i32AtomicRmw16AddU(Instruction.RmwOperand.load(from: &pc))
+        case 500: return .i64AtomicRmw16AddU(Instruction.RmwOperand.load(from: &pc))
+        case 501: return .i32AtomicRmw16SubU(Instruction.RmwOperand.load(from: &pc))
+        case 502: return .i64AtomicRmw16SubU(Instruction.RmwOperand.load(from: &pc))
+        case 503: return .i32AtomicRmw16AndU(Instruction.RmwOperand.load(from: &pc))
+        case 504: return .i64AtomicRmw16AndU(Instruction.RmwOperand.load(from: &pc))
+        case 505: return .i32AtomicRmw16OrU(Instruction.RmwOperand.load(from: &pc))
+        case 506: return .i64AtomicRmw16OrU(Instruction.RmwOperand.load(from: &pc))
+        case 507: return .i32AtomicRmw16XorU(Instruction.RmwOperand.load(from: &pc))
+        case 508: return .i64AtomicRmw16XorU(Instruction.RmwOperand.load(from: &pc))
+        case 509: return .i32AtomicRmw16XchgU(Instruction.RmwOperand.load(from: &pc))
+        case 510: return .i64AtomicRmw16XchgU(Instruction.RmwOperand.load(from: &pc))
+        case 511: return .i64AtomicRmw32AddU(Instruction.RmwOperand.load(from: &pc))
+        case 512: return .i64AtomicRmw32SubU(Instruction.RmwOperand.load(from: &pc))
+        case 513: return .i64AtomicRmw32AndU(Instruction.RmwOperand.load(from: &pc))
+        case 514: return .i64AtomicRmw32OrU(Instruction.RmwOperand.load(from: &pc))
+        case 515: return .i64AtomicRmw32XorU(Instruction.RmwOperand.load(from: &pc))
+        case 516: return .i64AtomicRmw32XchgU(Instruction.RmwOperand.load(from: &pc))
+        case 517: return .i32AtomicRmwCmpxchg(Instruction.CmpxchgOperand.load(from: &pc))
+        case 518: return .i64AtomicRmwCmpxchg(Instruction.CmpxchgOperand.load(from: &pc))
+        case 519: return .i32AtomicRmw8CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
+        case 520: return .i32AtomicRmw16CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
+        case 521: return .i64AtomicRmw8CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
+        case 522: return .i64AtomicRmw16CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
+        case 523: return .i64AtomicRmw32CmpxchgU(Instruction.CmpxchgOperand.load(from: &pc))
+        case 524: return .memoryAtomicWait32(Instruction.AtomicWaitOperand.load(from: &pc))
+        case 525: return .memoryAtomicWait64(Instruction.AtomicWaitOperand.load(from: &pc))
+        case 526: return .memoryAtomicNotify(Instruction.AtomicNotifyOperand.load(from: &pc))
+        case 527: return .atomicFence(NoOperand())
+        case 528: return .throwTag(Instruction.ThrowTagOperand.load(from: &pc))
+        case 529: return .throwRef(Instruction.ThrowRefOperand.load(from: &pc))
+        case 530: return .catchHandlers(Instruction.CatchHandlersOperand.load(from: &pc))
+        case 531: return .catchHandlersEnd(Instruction.CatchHandlersEndOperand.load(from: &pc))
+        case 532: return .brIfI32Eq(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 533: return .brIfI32Ne(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 534: return .brIfI32LtS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 535: return .brIfI32LtU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 536: return .brIfI32GtS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 537: return .brIfI32GtU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 538: return .brIfI32LeS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 539: return .brIfI32LeU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 540: return .brIfI32GeS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 541: return .brIfI32GeU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 542: return .brIfI64Eq(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 543: return .brIfI64Ne(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 544: return .brIfI64LtS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 545: return .brIfI64LtU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 546: return .brIfI64GtS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 547: return .brIfI64GtU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 548: return .brIfI64LeS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 549: return .brIfI64LeU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 550: return .brIfI64GeS(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 551: return .brIfI64GeU(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 552: return .returnCrossInstance(NoOperand())
+        case 553: return .memoryOutOfBoundsTrap(NoOperand())
+        case 554: return .unalignedAtomicTrap(NoOperand())
+        case 555: return .brIfF32Eq(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 556: return .brIfF32Ne(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 557: return .brIfF32Lt(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 558: return .brIfF32Le(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 559: return .brIfNotF32Lt(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 560: return .brIfNotF32Le(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 561: return .brIfF64Eq(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 562: return .brIfF64Ne(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 563: return .brIfF64Lt(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 564: return .brIfF64Le(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 565: return .brIfNotF64Lt(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 566: return .brIfNotF64Le(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 567: return .f32AddAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 568: return .f32AddSub(Instruction.BinBinOperand.load(from: &pc))
+        case 569: return .f32AddMul(Instruction.BinBinOperand.load(from: &pc))
+        case 570: return .f32SubAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 571: return .f32SubSub(Instruction.BinBinOperand.load(from: &pc))
+        case 572: return .f32SubMul(Instruction.BinBinOperand.load(from: &pc))
+        case 573: return .f32MulAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 574: return .f32MulSub(Instruction.BinBinOperand.load(from: &pc))
+        case 575: return .f32MulMul(Instruction.BinBinOperand.load(from: &pc))
+        case 576: return .f64AddAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 577: return .f64AddSub(Instruction.BinBinOperand.load(from: &pc))
+        case 578: return .f64AddMul(Instruction.BinBinOperand.load(from: &pc))
+        case 579: return .f64SubAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 580: return .f64SubSub(Instruction.BinBinOperand.load(from: &pc))
+        case 581: return .f64SubMul(Instruction.BinBinOperand.load(from: &pc))
+        case 582: return .f64MulAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 583: return .f64MulSub(Instruction.BinBinOperand.load(from: &pc))
+        case 584: return .f64MulMul(Instruction.BinBinOperand.load(from: &pc))
+        case 585: return .brIfI32And(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 586: return .brIfNotI32And(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 587: return .brIfI64And(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 588: return .brIfNotI64And(Instruction.BrIfCmpOperand.load(from: &pc))
+        case 589: return .i32ShlAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 590: return .i32MulAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 591: return .i32AddAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 592: return .i32AndAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 593: return .i32ShrUAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 594: return .i32OrAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 595: return .i32ShrUAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 596: return .i32SubAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 597: return .i32ShlOr(Instruction.BinBinOperand.load(from: &pc))
+        case 598: return .i32AddAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 599: return .i32ShrUOr(Instruction.BinBinOperand.load(from: &pc))
+        case 600: return .i32XorShrU(Instruction.BinBinOperand.load(from: &pc))
+        case 601: return .i32AddSub(Instruction.BinBinOperand.load(from: &pc))
+        case 602: return .i32XorShl(Instruction.BinBinOperand.load(from: &pc))
+        case 603: return .i32SubAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 604: return .i32AndShl(Instruction.BinBinOperand.load(from: &pc))
+        case 605: return .i64XorRotl(Instruction.BinBinOperand.load(from: &pc))
+        case 606: return .i64MulAdd(Instruction.BinBinOperand.load(from: &pc))
+        case 607: return .i64ShlAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 608: return .i64AndMul(Instruction.BinBinOperand.load(from: &pc))
+        case 609: return .i64ShlOr(Instruction.BinBinOperand.load(from: &pc))
+        case 610: return .i64XorAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 611: return .i64MulXor(Instruction.BinBinOperand.load(from: &pc))
+        case 612: return .i64AndXor(Instruction.BinBinOperand.load(from: &pc))
+        case 613: return .i64RotlXor(Instruction.BinBinOperand.load(from: &pc))
+        case 614: return .i64SubAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 615: return .i64XorXor(Instruction.BinBinOperand.load(from: &pc))
+        case 616: return .i64OrOr(Instruction.BinBinOperand.load(from: &pc))
+        case 617: return .i64ShrUAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 618: return .i64AndAnd(Instruction.BinBinOperand.load(from: &pc))
+        case 619: return .i64XorMul(Instruction.BinBinOperand.load(from: &pc))
+        case 620: return .i64XorShrU(Instruction.BinBinOperand.load(from: &pc))
+        case 621: return .i32MulSubRev(Instruction.BinBinOperand.load(from: &pc))
+        case 622: return .i32AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 623: return .i32SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 624: return .i32MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 625: return .i32AndToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 626: return .i32OrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 627: return .i32XorToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 628: return .i32ShlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 629: return .i32ShrSToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 630: return .i32ShrUToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 631: return .i32RotlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 632: return .i32RotrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 633: return .i64AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 634: return .i64SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 635: return .i64MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 636: return .i64AndToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 637: return .i64OrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 638: return .i64XorToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 639: return .i64ShlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 640: return .i64ShrSToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 641: return .i64ShrUToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 642: return .i64RotlToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 643: return .i64RotrToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 644: return .i32AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 645: return .i32SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 646: return .i32MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 647: return .i32AndFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 648: return .i32OrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 649: return .i32XorFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 650: return .i32ShlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 651: return .i32ShrSFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 652: return .i32ShrUFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 653: return .i32RotlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 654: return .i32RotrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 655: return .i64AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 656: return .i64SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 657: return .i64MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 658: return .i64AndFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 659: return .i64OrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 660: return .i64XorFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 661: return .i64ShlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 662: return .i64ShrSFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 663: return .i64ShrUFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 664: return .i64RotlFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 665: return .i64RotrFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 666: return .i32AddInAcc(Instruction.AccOperand.load(from: &pc))
+        case 667: return .i32SubInAcc(Instruction.AccOperand.load(from: &pc))
+        case 668: return .i32MulInAcc(Instruction.AccOperand.load(from: &pc))
+        case 669: return .i32AndInAcc(Instruction.AccOperand.load(from: &pc))
+        case 670: return .i32OrInAcc(Instruction.AccOperand.load(from: &pc))
+        case 671: return .i32XorInAcc(Instruction.AccOperand.load(from: &pc))
+        case 672: return .i32ShlInAcc(Instruction.AccOperand.load(from: &pc))
+        case 673: return .i32ShrSInAcc(Instruction.AccOperand.load(from: &pc))
+        case 674: return .i32ShrUInAcc(Instruction.AccOperand.load(from: &pc))
+        case 675: return .i32RotlInAcc(Instruction.AccOperand.load(from: &pc))
+        case 676: return .i32RotrInAcc(Instruction.AccOperand.load(from: &pc))
+        case 677: return .i64AddInAcc(Instruction.AccOperand.load(from: &pc))
+        case 678: return .i64SubInAcc(Instruction.AccOperand.load(from: &pc))
+        case 679: return .i64MulInAcc(Instruction.AccOperand.load(from: &pc))
+        case 680: return .i64AndInAcc(Instruction.AccOperand.load(from: &pc))
+        case 681: return .i64OrInAcc(Instruction.AccOperand.load(from: &pc))
+        case 682: return .i64XorInAcc(Instruction.AccOperand.load(from: &pc))
+        case 683: return .i64ShlInAcc(Instruction.AccOperand.load(from: &pc))
+        case 684: return .i64ShrSInAcc(Instruction.AccOperand.load(from: &pc))
+        case 685: return .i64ShrUInAcc(Instruction.AccOperand.load(from: &pc))
+        case 686: return .i64RotlInAcc(Instruction.AccOperand.load(from: &pc))
+        case 687: return .i64RotrInAcc(Instruction.AccOperand.load(from: &pc))
+        case 688: return .brIfI32EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 689: return .brIfI32NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 690: return .brIfI32LtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 691: return .brIfI32LtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 692: return .brIfI32GtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 693: return .brIfI32GtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 694: return .brIfI32LeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 695: return .brIfI32LeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 696: return .brIfI32GeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 697: return .brIfI32GeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 698: return .brIfI64EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 699: return .brIfI64NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 700: return .brIfI64LtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 701: return .brIfI64LtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 702: return .brIfI64GtSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 703: return .brIfI64GtUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 704: return .brIfI64LeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 705: return .brIfI64LeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 706: return .brIfI64GeSAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 707: return .brIfI64GeUAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 708: return .brIfAcc(Instruction.BrIfAccOperand.load(from: &pc))
+        case 709: return .brIfNotAcc(Instruction.BrIfAccOperand.load(from: &pc))
+        case 710: return .globalGetToAcc(Instruction.GlobalOperand.load(from: &pc))
+        case 711: return .i32LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 712: return .i64LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 713: return .f32LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 714: return .f64LoadToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 715: return .i32Load8SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 716: return .i32Load8UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 717: return .i32Load16SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 718: return .i32Load16UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 719: return .i64Load8SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 720: return .i64Load8UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 721: return .i64Load16SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 722: return .i64Load16UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 723: return .i64Load32SToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 724: return .i64Load32UToAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 725: return .i32LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 726: return .i64LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 727: return .f32LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 728: return .f64LoadFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 729: return .i32Load8SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 730: return .i32Load8UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 731: return .i32Load16SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 732: return .i32Load16UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 733: return .i64Load8SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 734: return .i64Load8UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 735: return .i64Load16SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 736: return .i64Load16UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 737: return .i64Load32SFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 738: return .i64Load32UFromAcc(Instruction.AccMemoryResultOperand.load(from: &pc))
+        case 739: return .i32LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 740: return .i64LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 741: return .f32LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 742: return .f64LoadInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 743: return .i32Load8SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 744: return .i32Load8UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 745: return .i32Load16SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 746: return .i32Load16UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 747: return .i64Load8SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 748: return .i64Load8UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 749: return .i64Load16SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 750: return .i64Load16UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 751: return .i64Load32SInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 752: return .i64Load32UInAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 753: return .i32StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 754: return .i64StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 755: return .f32StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 756: return .f64StoreFromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 757: return .i32Store8FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 758: return .i32Store16FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 759: return .i64Store8FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 760: return .i64Store16FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 761: return .i64Store32FromAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 762: return .i32StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 763: return .i64StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 764: return .f32StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 765: return .f64StoreAddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 766: return .i32Store8AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 767: return .i32Store16AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 768: return .i64Store8AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 769: return .i64Store16AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 770: return .i64Store32AddrFromAcc(Instruction.AccMemoryValueOperand.load(from: &pc))
+        case 771: return .f64AddToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 772: return .f64AddFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 773: return .f64AddInAcc(Instruction.AccOperand.load(from: &pc))
+        case 774: return .f64SubToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 775: return .f64SubFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 776: return .f64SubInAcc(Instruction.AccOperand.load(from: &pc))
+        case 777: return .f64SubFromAccRev(Instruction.AccUnaryOperand.load(from: &pc))
+        case 778: return .f64SubInAccRev(Instruction.AccOperand.load(from: &pc))
+        case 779: return .f64MulToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 780: return .f64MulFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 781: return .f64MulInAcc(Instruction.AccOperand.load(from: &pc))
+        case 782: return .f64DivToAcc(Instruction.AccBinaryOperand.load(from: &pc))
+        case 783: return .f64DivFromAcc(Instruction.AccUnaryOperand.load(from: &pc))
+        case 784: return .f64DivInAcc(Instruction.AccOperand.load(from: &pc))
+        case 785: return .f64DivFromAccRev(Instruction.AccUnaryOperand.load(from: &pc))
+        case 786: return .f64DivInAccRev(Instruction.AccOperand.load(from: &pc))
+        case 787: return .f64AddAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 788: return .f64AddSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 789: return .f64AddMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 790: return .f64SubAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 791: return .f64SubSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 792: return .f64SubMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 793: return .f64MulAddToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 794: return .f64MulSubToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 795: return .f64MulMulToAcc(Instruction.AccBinBinOperand.load(from: &pc))
+        case 796: return .brIfF64EqAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 797: return .brIfF64NeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 798: return .brIfF64LtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 799: return .brIfF64LeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 800: return .brIfF64GtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 801: return .brIfF64GeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 802: return .brIfNotF64LtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 803: return .brIfNotF64LeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 804: return .brIfNotF64GtAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 805: return .brIfNotF64GeAcc(Instruction.BrIfAccCmpOperand.load(from: &pc))
+        case 806: return .f64SqrtToAcc(Instruction.AccOperand.load(from: &pc))
+        case 807: return .f64LoadToFAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 808: return .f64LoadFromAccToFAcc(Instruction.AccMemoryOffsetOperand.load(from: &pc))
+        case 809: return .f64StoreFromFAcc(Instruction.AccMemoryPointerOperand.load(from: &pc))
+        case 810: return .i32AddImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 811: return .i32MulImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 812: return .i32AndImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 813: return .i32OrImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 814: return .i32XorImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 815: return .i32ShlImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 816: return .i32ShrSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 817: return .i32ShrUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 818: return .i32RotlImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 819: return .i32RotrImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 820: return .i64AddImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 821: return .i64MulImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 822: return .i64AndImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 823: return .i64OrImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 824: return .i64XorImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 825: return .i64ShlImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 826: return .i64ShrSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 827: return .i64ShrUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 828: return .i64RotlImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 829: return .i64RotrImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 830: return .i32EqImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 831: return .i32NeImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 832: return .i32LtSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 833: return .i32LtUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 834: return .i32GtSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 835: return .i32GtUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 836: return .i32LeSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 837: return .i32LeUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 838: return .i32GeSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 839: return .i32GeUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 840: return .i64EqImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 841: return .i64NeImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 842: return .i64LtSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 843: return .i64LtUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 844: return .i64GtSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 845: return .i64GtUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 846: return .i64LeSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 847: return .i64LeUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 848: return .i64GeSImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 849: return .i64GeUImm(Instruction.BinaryImmOperand.load(from: &pc))
+        case 850: return .brIfI32EqImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 851: return .brIfI32NeImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 852: return .brIfI32LtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 853: return .brIfI32LtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 854: return .brIfI32GtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 855: return .brIfI32GtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 856: return .brIfI32LeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 857: return .brIfI32LeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 858: return .brIfI32GeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 859: return .brIfI32GeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 860: return .brIfI64EqImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 861: return .brIfI64NeImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 862: return .brIfI64LtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 863: return .brIfI64LtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 864: return .brIfI64GtSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 865: return .brIfI64GtUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 866: return .brIfI64LeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 867: return .brIfI64LeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 868: return .brIfI64GeSImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 869: return .brIfI64GeUImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 870: return .brIfI32AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 871: return .brIfNotI32AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 872: return .brIfI64AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 873: return .brIfNotI64AndImm(Instruction.BrIfCmpImmOperand.load(from: &pc))
+        case 874: return .i32AddImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 875: return .i32MulImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 876: return .i32AndImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 877: return .i32OrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 878: return .i32XorImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 879: return .i32ShlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 880: return .i32ShrSImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 881: return .i32ShrUImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 882: return .i32RotlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 883: return .i32RotrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 884: return .i64AddImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 885: return .i64MulImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 886: return .i64AndImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 887: return .i64OrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 888: return .i64XorImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 889: return .i64ShlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 890: return .i64ShrSImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 891: return .i64ShrUImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 892: return .i64RotlImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 893: return .i64RotrImmToAcc(Instruction.AccBinaryImmOperand.load(from: &pc))
+        case 894: return .i32AddToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 895: return .i32SubToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 896: return .i32MulToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 897: return .i32AndToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 898: return .i32OrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 899: return .i32XorToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 900: return .i32ShlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 901: return .i32ShrSToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 902: return .i32ShrUToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 903: return .i32RotlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 904: return .i32RotrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 905: return .i64AddToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 906: return .i64SubToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 907: return .i64MulToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 908: return .i64AndToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 909: return .i64OrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 910: return .i64XorToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 911: return .i64ShlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 912: return .i64ShrSToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 913: return .i64ShrUToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 914: return .i64RotlToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 915: return .i64RotrToAccAndSlot(Instruction.BinaryOperand.load(from: &pc))
+        case 916: return .i32AddImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 917: return .i32MulImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 918: return .i32AndImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 919: return .i32OrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 920: return .i32XorImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 921: return .i32ShlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 922: return .i32ShrSImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 923: return .i32ShrUImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 924: return .i32RotlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 925: return .i32RotrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 926: return .i64AddImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 927: return .i64MulImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 928: return .i64AndImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 929: return .i64OrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 930: return .i64XorImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 931: return .i64ShlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 932: return .i64ShrSImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 933: return .i64ShrUImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 934: return .i64RotlImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 935: return .i64RotrImmToAccAndSlot(Instruction.BinaryImmOperand.load(from: &pc))
+        case 936: return .i32LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 937: return .i64LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 938: return .f32LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 939: return .f64LoadToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 940: return .i32Load8SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 941: return .i32Load8UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 942: return .i32Load16SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 943: return .i32Load16UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 944: return .i64Load8SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 945: return .i64Load8UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 946: return .i64Load16SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 947: return .i64Load16UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 948: return .i64Load32SToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 949: return .i64Load32UToAccAndSlot(Instruction.AccMemoryPointerResultOperand.load(from: &pc))
+        case 950: return .copyStackAccToSlot(Instruction.CopyStackAccToSlotOperand.load(from: &pc))
+        case 951: return .selectAcc(Instruction.SelectAccOperand.load(from: &pc))
+        case 952: return .copyStack2(Instruction.CopyStack2Operand.load(from: &pc))
+        case 953: return .selectI32Eq(Instruction.SelectCmpOperand.load(from: &pc))
+        case 954: return .selectI32LtS(Instruction.SelectCmpOperand.load(from: &pc))
+        case 955: return .selectI32LtU(Instruction.SelectCmpOperand.load(from: &pc))
+        case 956: return .selectI32EqImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 957: return .selectI32LtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 958: return .selectI32LtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 959: return .selectI32GtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 960: return .selectI32GtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 961: return .selectI64Eq(Instruction.SelectCmpOperand.load(from: &pc))
+        case 962: return .selectI64LtS(Instruction.SelectCmpOperand.load(from: &pc))
+        case 963: return .selectI64LtU(Instruction.SelectCmpOperand.load(from: &pc))
+        case 964: return .selectI64EqImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 965: return .selectI64LtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 966: return .selectI64LtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 967: return .selectI64GtSImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 968: return .selectI64GtUImm(Instruction.SelectCmpImmOperand.load(from: &pc))
+        case 969: return .i32LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 970: return .i64LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 971: return .f32LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 972: return .f64LoadWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 973: return .i32Load8SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 974: return .i32Load8UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 975: return .i32Load16SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 976: return .i32Load16UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 977: return .i64Load8SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 978: return .i64Load8UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 979: return .i64Load16SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 980: return .i64Load16UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 981: return .i64Load32SWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 982: return .i64Load32UWithCopy(Instruction.LoadWithCopyOperand.load(from: &pc))
+        case 983: return .consumeFuel(Instruction.ConsumeFuelOperand.load(from: &pc))
+        case 984: return .outOfFuelTrap(NoOperand())
+        case 985: return .checkEpoch(NoOperand())
+        case 986: return .epochDeadlineTrap(NoOperand())
+        case 987: return .callRef(Instruction.CallRefOperand.load(from: &pc))
+        case 988: return .returnCallRef(Instruction.ReturnCallRefOperand.load(from: &pc))
+        case 989: return .refAsNonNull(Instruction.RefAsNonNullOperand.load(from: &pc))
+        case 990: return .brIfNull(Instruction.BrIfOperand.load(from: &pc))
+        case 991: return .brIfNotNull(Instruction.BrIfOperand.load(from: &pc))
+        case 992: return .refI31(Instruction.RefI31Operand.load(from: &pc))
+        case 993: return .i31GetS(Instruction.I31GetSOperand.load(from: &pc))
+        case 994: return .i31GetU(Instruction.I31GetUOperand.load(from: &pc))
+        case 995: return .structNew(Instruction.StructNewOperand.load(from: &pc))
+        case 996: return .structNewDefault(Instruction.StructNewDefaultOperand.load(from: &pc))
+        case 997: return .structGet(Instruction.StructGetOperand.load(from: &pc))
+        case 998: return .structSet(Instruction.StructSetOperand.load(from: &pc))
+        case 999: return .arrayNew(Instruction.ArrayNewOperand.load(from: &pc))
+        case 1000: return .arrayNewDefault(Instruction.ArrayNewDefaultOperand.load(from: &pc))
+        case 1001: return .arrayNewFixed(Instruction.ArrayNewFixedOperand.load(from: &pc))
+        case 1002: return .arrayNewData(Instruction.ArrayNewDataOperand.load(from: &pc))
+        case 1003: return .arrayNewElem(Instruction.ArrayNewElemOperand.load(from: &pc))
+        case 1004: return .arrayGet(Instruction.ArrayGetOperand.load(from: &pc))
+        case 1005: return .arraySet(Instruction.ArraySetOperand.load(from: &pc))
+        case 1006: return .arrayLen(Instruction.ArrayLenOperand.load(from: &pc))
+        case 1007: return .arrayFill(Instruction.ArrayFillOperand.load(from: &pc))
+        case 1008: return .arrayCopy(Instruction.ArrayCopyOperand.load(from: &pc))
+        case 1009: return .arrayInitData(Instruction.ArrayInitDataOperand.load(from: &pc))
+        case 1010: return .arrayInitElem(Instruction.ArrayInitElemOperand.load(from: &pc))
+        case 1011: return .refTest(Instruction.RefTestOperand.load(from: &pc))
+        case 1012: return .refCast(Instruction.RefCastOperand.load(from: &pc))
+        case 1013: return .brIfCast(Instruction.BrIfCastOperand.load(from: &pc))
+        case 1014: return .brIfNotCast(Instruction.BrIfNotCastOperand.load(from: &pc))
+        case 1015: return .selectMemory(Instruction.SelectMemoryOperand.load(from: &pc))
+        case 1016: return .selectSharedMemory(Instruction.SelectSharedMemoryOperand.load(from: &pc))
         default: fatalError("Unknown instruction opcode: \(opcode)")
         }
     }
@@ -9268,562 +9345,566 @@ extension Instruction {
         case 454: return "onEnter"
         case 455: return "onExit"
         case 456: return "breakpoint"
-        case 457: return "i32AtomicLoad"
-        case 458: return "i64AtomicLoad"
-        case 459: return "i32AtomicLoad8U"
-        case 460: return "i32AtomicLoad16U"
-        case 461: return "i64AtomicLoad8U"
-        case 462: return "i64AtomicLoad16U"
-        case 463: return "i64AtomicLoad32U"
-        case 464: return "i32AtomicStore"
-        case 465: return "i64AtomicStore"
-        case 466: return "i32AtomicStore8"
-        case 467: return "i32AtomicStore16"
-        case 468: return "i64AtomicStore8"
-        case 469: return "i64AtomicStore16"
-        case 470: return "i64AtomicStore32"
-        case 471: return "i32AtomicRmwAdd"
-        case 472: return "i64AtomicRmwAdd"
-        case 473: return "i32AtomicRmwSub"
-        case 474: return "i64AtomicRmwSub"
-        case 475: return "i32AtomicRmwAnd"
-        case 476: return "i64AtomicRmwAnd"
-        case 477: return "i32AtomicRmwOr"
-        case 478: return "i64AtomicRmwOr"
-        case 479: return "i32AtomicRmwXor"
-        case 480: return "i64AtomicRmwXor"
-        case 481: return "i32AtomicRmwXchg"
-        case 482: return "i64AtomicRmwXchg"
-        case 483: return "i32AtomicRmw8AddU"
-        case 484: return "i64AtomicRmw8AddU"
-        case 485: return "i32AtomicRmw8SubU"
-        case 486: return "i64AtomicRmw8SubU"
-        case 487: return "i32AtomicRmw8AndU"
-        case 488: return "i64AtomicRmw8AndU"
-        case 489: return "i32AtomicRmw8OrU"
-        case 490: return "i64AtomicRmw8OrU"
-        case 491: return "i32AtomicRmw8XorU"
-        case 492: return "i64AtomicRmw8XorU"
-        case 493: return "i32AtomicRmw8XchgU"
-        case 494: return "i64AtomicRmw8XchgU"
-        case 495: return "i32AtomicRmw16AddU"
-        case 496: return "i64AtomicRmw16AddU"
-        case 497: return "i32AtomicRmw16SubU"
-        case 498: return "i64AtomicRmw16SubU"
-        case 499: return "i32AtomicRmw16AndU"
-        case 500: return "i64AtomicRmw16AndU"
-        case 501: return "i32AtomicRmw16OrU"
-        case 502: return "i64AtomicRmw16OrU"
-        case 503: return "i32AtomicRmw16XorU"
-        case 504: return "i64AtomicRmw16XorU"
-        case 505: return "i32AtomicRmw16XchgU"
-        case 506: return "i64AtomicRmw16XchgU"
-        case 507: return "i64AtomicRmw32AddU"
-        case 508: return "i64AtomicRmw32SubU"
-        case 509: return "i64AtomicRmw32AndU"
-        case 510: return "i64AtomicRmw32OrU"
-        case 511: return "i64AtomicRmw32XorU"
-        case 512: return "i64AtomicRmw32XchgU"
-        case 513: return "i32AtomicRmwCmpxchg"
-        case 514: return "i64AtomicRmwCmpxchg"
-        case 515: return "i32AtomicRmw8CmpxchgU"
-        case 516: return "i32AtomicRmw16CmpxchgU"
-        case 517: return "i64AtomicRmw8CmpxchgU"
-        case 518: return "i64AtomicRmw16CmpxchgU"
-        case 519: return "i64AtomicRmw32CmpxchgU"
-        case 520: return "memoryAtomicWait32"
-        case 521: return "memoryAtomicWait64"
-        case 522: return "memoryAtomicNotify"
-        case 523: return "atomicFence"
-        case 524: return "throwTag"
-        case 525: return "throwRef"
-        case 526: return "catchHandlers"
-        case 527: return "catchHandlersEnd"
-        case 528: return "brIfI32Eq"
-        case 529: return "brIfI32Ne"
-        case 530: return "brIfI32LtS"
-        case 531: return "brIfI32LtU"
-        case 532: return "brIfI32GtS"
-        case 533: return "brIfI32GtU"
-        case 534: return "brIfI32LeS"
-        case 535: return "brIfI32LeU"
-        case 536: return "brIfI32GeS"
-        case 537: return "brIfI32GeU"
-        case 538: return "brIfI64Eq"
-        case 539: return "brIfI64Ne"
-        case 540: return "brIfI64LtS"
-        case 541: return "brIfI64LtU"
-        case 542: return "brIfI64GtS"
-        case 543: return "brIfI64GtU"
-        case 544: return "brIfI64LeS"
-        case 545: return "brIfI64LeU"
-        case 546: return "brIfI64GeS"
-        case 547: return "brIfI64GeU"
-        case 548: return "returnCrossInstance"
-        case 549: return "memoryOutOfBoundsTrap"
-        case 550: return "unalignedAtomicTrap"
-        case 551: return "brIfF32Eq"
-        case 552: return "brIfF32Ne"
-        case 553: return "brIfF32Lt"
-        case 554: return "brIfF32Le"
-        case 555: return "brIfNotF32Lt"
-        case 556: return "brIfNotF32Le"
-        case 557: return "brIfF64Eq"
-        case 558: return "brIfF64Ne"
-        case 559: return "brIfF64Lt"
-        case 560: return "brIfF64Le"
-        case 561: return "brIfNotF64Lt"
-        case 562: return "brIfNotF64Le"
-        case 563: return "f32AddAdd"
-        case 564: return "f32AddSub"
-        case 565: return "f32AddMul"
-        case 566: return "f32SubAdd"
-        case 567: return "f32SubSub"
-        case 568: return "f32SubMul"
-        case 569: return "f32MulAdd"
-        case 570: return "f32MulSub"
-        case 571: return "f32MulMul"
-        case 572: return "f64AddAdd"
-        case 573: return "f64AddSub"
-        case 574: return "f64AddMul"
-        case 575: return "f64SubAdd"
-        case 576: return "f64SubSub"
-        case 577: return "f64SubMul"
-        case 578: return "f64MulAdd"
-        case 579: return "f64MulSub"
-        case 580: return "f64MulMul"
-        case 581: return "brIfI32And"
-        case 582: return "brIfNotI32And"
-        case 583: return "brIfI64And"
-        case 584: return "brIfNotI64And"
-        case 585: return "i32ShlAdd"
-        case 586: return "i32MulAdd"
-        case 587: return "i32AddAdd"
-        case 588: return "i32AndAdd"
-        case 589: return "i32ShrUAnd"
-        case 590: return "i32OrAnd"
-        case 591: return "i32ShrUAdd"
-        case 592: return "i32SubAnd"
-        case 593: return "i32ShlOr"
-        case 594: return "i32AddAnd"
-        case 595: return "i32ShrUOr"
-        case 596: return "i32XorShrU"
-        case 597: return "i32AddSub"
-        case 598: return "i32XorShl"
-        case 599: return "i32SubAdd"
-        case 600: return "i32AndShl"
-        case 601: return "i64XorRotl"
-        case 602: return "i64MulAdd"
-        case 603: return "i64ShlAnd"
-        case 604: return "i64AndMul"
-        case 605: return "i64ShlOr"
-        case 606: return "i64XorAnd"
-        case 607: return "i64MulXor"
-        case 608: return "i64AndXor"
-        case 609: return "i64RotlXor"
-        case 610: return "i64SubAnd"
-        case 611: return "i64XorXor"
-        case 612: return "i64OrOr"
-        case 613: return "i64ShrUAnd"
-        case 614: return "i64AndAnd"
-        case 615: return "i64XorMul"
-        case 616: return "i64XorShrU"
-        case 617: return "i32MulSubRev"
-        case 618: return "i32AddToAcc"
-        case 619: return "i32SubToAcc"
-        case 620: return "i32MulToAcc"
-        case 621: return "i32AndToAcc"
-        case 622: return "i32OrToAcc"
-        case 623: return "i32XorToAcc"
-        case 624: return "i32ShlToAcc"
-        case 625: return "i32ShrSToAcc"
-        case 626: return "i32ShrUToAcc"
-        case 627: return "i32RotlToAcc"
-        case 628: return "i32RotrToAcc"
-        case 629: return "i64AddToAcc"
-        case 630: return "i64SubToAcc"
-        case 631: return "i64MulToAcc"
-        case 632: return "i64AndToAcc"
-        case 633: return "i64OrToAcc"
-        case 634: return "i64XorToAcc"
-        case 635: return "i64ShlToAcc"
-        case 636: return "i64ShrSToAcc"
-        case 637: return "i64ShrUToAcc"
-        case 638: return "i64RotlToAcc"
-        case 639: return "i64RotrToAcc"
-        case 640: return "i32AddFromAcc"
-        case 641: return "i32SubFromAcc"
-        case 642: return "i32MulFromAcc"
-        case 643: return "i32AndFromAcc"
-        case 644: return "i32OrFromAcc"
-        case 645: return "i32XorFromAcc"
-        case 646: return "i32ShlFromAcc"
-        case 647: return "i32ShrSFromAcc"
-        case 648: return "i32ShrUFromAcc"
-        case 649: return "i32RotlFromAcc"
-        case 650: return "i32RotrFromAcc"
-        case 651: return "i64AddFromAcc"
-        case 652: return "i64SubFromAcc"
-        case 653: return "i64MulFromAcc"
-        case 654: return "i64AndFromAcc"
-        case 655: return "i64OrFromAcc"
-        case 656: return "i64XorFromAcc"
-        case 657: return "i64ShlFromAcc"
-        case 658: return "i64ShrSFromAcc"
-        case 659: return "i64ShrUFromAcc"
-        case 660: return "i64RotlFromAcc"
-        case 661: return "i64RotrFromAcc"
-        case 662: return "i32AddInAcc"
-        case 663: return "i32SubInAcc"
-        case 664: return "i32MulInAcc"
-        case 665: return "i32AndInAcc"
-        case 666: return "i32OrInAcc"
-        case 667: return "i32XorInAcc"
-        case 668: return "i32ShlInAcc"
-        case 669: return "i32ShrSInAcc"
-        case 670: return "i32ShrUInAcc"
-        case 671: return "i32RotlInAcc"
-        case 672: return "i32RotrInAcc"
-        case 673: return "i64AddInAcc"
-        case 674: return "i64SubInAcc"
-        case 675: return "i64MulInAcc"
-        case 676: return "i64AndInAcc"
-        case 677: return "i64OrInAcc"
-        case 678: return "i64XorInAcc"
-        case 679: return "i64ShlInAcc"
-        case 680: return "i64ShrSInAcc"
-        case 681: return "i64ShrUInAcc"
-        case 682: return "i64RotlInAcc"
-        case 683: return "i64RotrInAcc"
-        case 684: return "brIfI32EqAcc"
-        case 685: return "brIfI32NeAcc"
-        case 686: return "brIfI32LtSAcc"
-        case 687: return "brIfI32LtUAcc"
-        case 688: return "brIfI32GtSAcc"
-        case 689: return "brIfI32GtUAcc"
-        case 690: return "brIfI32LeSAcc"
-        case 691: return "brIfI32LeUAcc"
-        case 692: return "brIfI32GeSAcc"
-        case 693: return "brIfI32GeUAcc"
-        case 694: return "brIfI64EqAcc"
-        case 695: return "brIfI64NeAcc"
-        case 696: return "brIfI64LtSAcc"
-        case 697: return "brIfI64LtUAcc"
-        case 698: return "brIfI64GtSAcc"
-        case 699: return "brIfI64GtUAcc"
-        case 700: return "brIfI64LeSAcc"
-        case 701: return "brIfI64LeUAcc"
-        case 702: return "brIfI64GeSAcc"
-        case 703: return "brIfI64GeUAcc"
-        case 704: return "brIfAcc"
-        case 705: return "brIfNotAcc"
-        case 706: return "globalGetToAcc"
-        case 707: return "i32LoadToAcc"
-        case 708: return "i64LoadToAcc"
-        case 709: return "f32LoadToAcc"
-        case 710: return "f64LoadToAcc"
-        case 711: return "i32Load8SToAcc"
-        case 712: return "i32Load8UToAcc"
-        case 713: return "i32Load16SToAcc"
-        case 714: return "i32Load16UToAcc"
-        case 715: return "i64Load8SToAcc"
-        case 716: return "i64Load8UToAcc"
-        case 717: return "i64Load16SToAcc"
-        case 718: return "i64Load16UToAcc"
-        case 719: return "i64Load32SToAcc"
-        case 720: return "i64Load32UToAcc"
-        case 721: return "i32LoadFromAcc"
-        case 722: return "i64LoadFromAcc"
-        case 723: return "f32LoadFromAcc"
-        case 724: return "f64LoadFromAcc"
-        case 725: return "i32Load8SFromAcc"
-        case 726: return "i32Load8UFromAcc"
-        case 727: return "i32Load16SFromAcc"
-        case 728: return "i32Load16UFromAcc"
-        case 729: return "i64Load8SFromAcc"
-        case 730: return "i64Load8UFromAcc"
-        case 731: return "i64Load16SFromAcc"
-        case 732: return "i64Load16UFromAcc"
-        case 733: return "i64Load32SFromAcc"
-        case 734: return "i64Load32UFromAcc"
-        case 735: return "i32LoadInAcc"
-        case 736: return "i64LoadInAcc"
-        case 737: return "f32LoadInAcc"
-        case 738: return "f64LoadInAcc"
-        case 739: return "i32Load8SInAcc"
-        case 740: return "i32Load8UInAcc"
-        case 741: return "i32Load16SInAcc"
-        case 742: return "i32Load16UInAcc"
-        case 743: return "i64Load8SInAcc"
-        case 744: return "i64Load8UInAcc"
-        case 745: return "i64Load16SInAcc"
-        case 746: return "i64Load16UInAcc"
-        case 747: return "i64Load32SInAcc"
-        case 748: return "i64Load32UInAcc"
-        case 749: return "i32StoreFromAcc"
-        case 750: return "i64StoreFromAcc"
-        case 751: return "f32StoreFromAcc"
-        case 752: return "f64StoreFromAcc"
-        case 753: return "i32Store8FromAcc"
-        case 754: return "i32Store16FromAcc"
-        case 755: return "i64Store8FromAcc"
-        case 756: return "i64Store16FromAcc"
-        case 757: return "i64Store32FromAcc"
-        case 758: return "i32StoreAddrFromAcc"
-        case 759: return "i64StoreAddrFromAcc"
-        case 760: return "f32StoreAddrFromAcc"
-        case 761: return "f64StoreAddrFromAcc"
-        case 762: return "i32Store8AddrFromAcc"
-        case 763: return "i32Store16AddrFromAcc"
-        case 764: return "i64Store8AddrFromAcc"
-        case 765: return "i64Store16AddrFromAcc"
-        case 766: return "i64Store32AddrFromAcc"
-        case 767: return "f64AddToAcc"
-        case 768: return "f64AddFromAcc"
-        case 769: return "f64AddInAcc"
-        case 770: return "f64SubToAcc"
-        case 771: return "f64SubFromAcc"
-        case 772: return "f64SubInAcc"
-        case 773: return "f64SubFromAccRev"
-        case 774: return "f64SubInAccRev"
-        case 775: return "f64MulToAcc"
-        case 776: return "f64MulFromAcc"
-        case 777: return "f64MulInAcc"
-        case 778: return "f64DivToAcc"
-        case 779: return "f64DivFromAcc"
-        case 780: return "f64DivInAcc"
-        case 781: return "f64DivFromAccRev"
-        case 782: return "f64DivInAccRev"
-        case 783: return "f64AddAddToAcc"
-        case 784: return "f64AddSubToAcc"
-        case 785: return "f64AddMulToAcc"
-        case 786: return "f64SubAddToAcc"
-        case 787: return "f64SubSubToAcc"
-        case 788: return "f64SubMulToAcc"
-        case 789: return "f64MulAddToAcc"
-        case 790: return "f64MulSubToAcc"
-        case 791: return "f64MulMulToAcc"
-        case 792: return "brIfF64EqAcc"
-        case 793: return "brIfF64NeAcc"
-        case 794: return "brIfF64LtAcc"
-        case 795: return "brIfF64LeAcc"
-        case 796: return "brIfF64GtAcc"
-        case 797: return "brIfF64GeAcc"
-        case 798: return "brIfNotF64LtAcc"
-        case 799: return "brIfNotF64LeAcc"
-        case 800: return "brIfNotF64GtAcc"
-        case 801: return "brIfNotF64GeAcc"
-        case 802: return "f64SqrtToAcc"
-        case 803: return "f64LoadToFAcc"
-        case 804: return "f64LoadFromAccToFAcc"
-        case 805: return "f64StoreFromFAcc"
-        case 806: return "i32AddImm"
-        case 807: return "i32MulImm"
-        case 808: return "i32AndImm"
-        case 809: return "i32OrImm"
-        case 810: return "i32XorImm"
-        case 811: return "i32ShlImm"
-        case 812: return "i32ShrSImm"
-        case 813: return "i32ShrUImm"
-        case 814: return "i32RotlImm"
-        case 815: return "i32RotrImm"
-        case 816: return "i64AddImm"
-        case 817: return "i64MulImm"
-        case 818: return "i64AndImm"
-        case 819: return "i64OrImm"
-        case 820: return "i64XorImm"
-        case 821: return "i64ShlImm"
-        case 822: return "i64ShrSImm"
-        case 823: return "i64ShrUImm"
-        case 824: return "i64RotlImm"
-        case 825: return "i64RotrImm"
-        case 826: return "i32EqImm"
-        case 827: return "i32NeImm"
-        case 828: return "i32LtSImm"
-        case 829: return "i32LtUImm"
-        case 830: return "i32GtSImm"
-        case 831: return "i32GtUImm"
-        case 832: return "i32LeSImm"
-        case 833: return "i32LeUImm"
-        case 834: return "i32GeSImm"
-        case 835: return "i32GeUImm"
-        case 836: return "i64EqImm"
-        case 837: return "i64NeImm"
-        case 838: return "i64LtSImm"
-        case 839: return "i64LtUImm"
-        case 840: return "i64GtSImm"
-        case 841: return "i64GtUImm"
-        case 842: return "i64LeSImm"
-        case 843: return "i64LeUImm"
-        case 844: return "i64GeSImm"
-        case 845: return "i64GeUImm"
-        case 846: return "brIfI32EqImm"
-        case 847: return "brIfI32NeImm"
-        case 848: return "brIfI32LtSImm"
-        case 849: return "brIfI32LtUImm"
-        case 850: return "brIfI32GtSImm"
-        case 851: return "brIfI32GtUImm"
-        case 852: return "brIfI32LeSImm"
-        case 853: return "brIfI32LeUImm"
-        case 854: return "brIfI32GeSImm"
-        case 855: return "brIfI32GeUImm"
-        case 856: return "brIfI64EqImm"
-        case 857: return "brIfI64NeImm"
-        case 858: return "brIfI64LtSImm"
-        case 859: return "brIfI64LtUImm"
-        case 860: return "brIfI64GtSImm"
-        case 861: return "brIfI64GtUImm"
-        case 862: return "brIfI64LeSImm"
-        case 863: return "brIfI64LeUImm"
-        case 864: return "brIfI64GeSImm"
-        case 865: return "brIfI64GeUImm"
-        case 866: return "brIfI32AndImm"
-        case 867: return "brIfNotI32AndImm"
-        case 868: return "brIfI64AndImm"
-        case 869: return "brIfNotI64AndImm"
-        case 870: return "i32AddImmToAcc"
-        case 871: return "i32MulImmToAcc"
-        case 872: return "i32AndImmToAcc"
-        case 873: return "i32OrImmToAcc"
-        case 874: return "i32XorImmToAcc"
-        case 875: return "i32ShlImmToAcc"
-        case 876: return "i32ShrSImmToAcc"
-        case 877: return "i32ShrUImmToAcc"
-        case 878: return "i32RotlImmToAcc"
-        case 879: return "i32RotrImmToAcc"
-        case 880: return "i64AddImmToAcc"
-        case 881: return "i64MulImmToAcc"
-        case 882: return "i64AndImmToAcc"
-        case 883: return "i64OrImmToAcc"
-        case 884: return "i64XorImmToAcc"
-        case 885: return "i64ShlImmToAcc"
-        case 886: return "i64ShrSImmToAcc"
-        case 887: return "i64ShrUImmToAcc"
-        case 888: return "i64RotlImmToAcc"
-        case 889: return "i64RotrImmToAcc"
-        case 890: return "i32AddToAccAndSlot"
-        case 891: return "i32SubToAccAndSlot"
-        case 892: return "i32MulToAccAndSlot"
-        case 893: return "i32AndToAccAndSlot"
-        case 894: return "i32OrToAccAndSlot"
-        case 895: return "i32XorToAccAndSlot"
-        case 896: return "i32ShlToAccAndSlot"
-        case 897: return "i32ShrSToAccAndSlot"
-        case 898: return "i32ShrUToAccAndSlot"
-        case 899: return "i32RotlToAccAndSlot"
-        case 900: return "i32RotrToAccAndSlot"
-        case 901: return "i64AddToAccAndSlot"
-        case 902: return "i64SubToAccAndSlot"
-        case 903: return "i64MulToAccAndSlot"
-        case 904: return "i64AndToAccAndSlot"
-        case 905: return "i64OrToAccAndSlot"
-        case 906: return "i64XorToAccAndSlot"
-        case 907: return "i64ShlToAccAndSlot"
-        case 908: return "i64ShrSToAccAndSlot"
-        case 909: return "i64ShrUToAccAndSlot"
-        case 910: return "i64RotlToAccAndSlot"
-        case 911: return "i64RotrToAccAndSlot"
-        case 912: return "i32AddImmToAccAndSlot"
-        case 913: return "i32MulImmToAccAndSlot"
-        case 914: return "i32AndImmToAccAndSlot"
-        case 915: return "i32OrImmToAccAndSlot"
-        case 916: return "i32XorImmToAccAndSlot"
-        case 917: return "i32ShlImmToAccAndSlot"
-        case 918: return "i32ShrSImmToAccAndSlot"
-        case 919: return "i32ShrUImmToAccAndSlot"
-        case 920: return "i32RotlImmToAccAndSlot"
-        case 921: return "i32RotrImmToAccAndSlot"
-        case 922: return "i64AddImmToAccAndSlot"
-        case 923: return "i64MulImmToAccAndSlot"
-        case 924: return "i64AndImmToAccAndSlot"
-        case 925: return "i64OrImmToAccAndSlot"
-        case 926: return "i64XorImmToAccAndSlot"
-        case 927: return "i64ShlImmToAccAndSlot"
-        case 928: return "i64ShrSImmToAccAndSlot"
-        case 929: return "i64ShrUImmToAccAndSlot"
-        case 930: return "i64RotlImmToAccAndSlot"
-        case 931: return "i64RotrImmToAccAndSlot"
-        case 932: return "i32LoadToAccAndSlot"
-        case 933: return "i64LoadToAccAndSlot"
-        case 934: return "f32LoadToAccAndSlot"
-        case 935: return "f64LoadToAccAndSlot"
-        case 936: return "i32Load8SToAccAndSlot"
-        case 937: return "i32Load8UToAccAndSlot"
-        case 938: return "i32Load16SToAccAndSlot"
-        case 939: return "i32Load16UToAccAndSlot"
-        case 940: return "i64Load8SToAccAndSlot"
-        case 941: return "i64Load8UToAccAndSlot"
-        case 942: return "i64Load16SToAccAndSlot"
-        case 943: return "i64Load16UToAccAndSlot"
-        case 944: return "i64Load32SToAccAndSlot"
-        case 945: return "i64Load32UToAccAndSlot"
-        case 946: return "copyStackAccToSlot"
-        case 947: return "selectAcc"
-        case 948: return "copyStack2"
-        case 949: return "selectI32Eq"
-        case 950: return "selectI32LtS"
-        case 951: return "selectI32LtU"
-        case 952: return "selectI32EqImm"
-        case 953: return "selectI32LtSImm"
-        case 954: return "selectI32LtUImm"
-        case 955: return "selectI32GtSImm"
-        case 956: return "selectI32GtUImm"
-        case 957: return "selectI64Eq"
-        case 958: return "selectI64LtS"
-        case 959: return "selectI64LtU"
-        case 960: return "selectI64EqImm"
-        case 961: return "selectI64LtSImm"
-        case 962: return "selectI64LtUImm"
-        case 963: return "selectI64GtSImm"
-        case 964: return "selectI64GtUImm"
-        case 965: return "i32LoadWithCopy"
-        case 966: return "i64LoadWithCopy"
-        case 967: return "f32LoadWithCopy"
-        case 968: return "f64LoadWithCopy"
-        case 969: return "i32Load8SWithCopy"
-        case 970: return "i32Load8UWithCopy"
-        case 971: return "i32Load16SWithCopy"
-        case 972: return "i32Load16UWithCopy"
-        case 973: return "i64Load8SWithCopy"
-        case 974: return "i64Load8UWithCopy"
-        case 975: return "i64Load16SWithCopy"
-        case 976: return "i64Load16UWithCopy"
-        case 977: return "i64Load32SWithCopy"
-        case 978: return "i64Load32UWithCopy"
-        case 979: return "consumeFuel"
-        case 980: return "outOfFuelTrap"
-        case 981: return "checkEpoch"
-        case 982: return "epochDeadlineTrap"
-        case 983: return "callRef"
-        case 984: return "returnCallRef"
-        case 985: return "refAsNonNull"
-        case 986: return "brIfNull"
-        case 987: return "brIfNotNull"
-        case 988: return "refI31"
-        case 989: return "i31GetS"
-        case 990: return "i31GetU"
-        case 991: return "structNew"
-        case 992: return "structNewDefault"
-        case 993: return "structGet"
-        case 994: return "structSet"
-        case 995: return "arrayNew"
-        case 996: return "arrayNewDefault"
-        case 997: return "arrayNewFixed"
-        case 998: return "arrayNewData"
-        case 999: return "arrayNewElem"
-        case 1000: return "arrayGet"
-        case 1001: return "arraySet"
-        case 1002: return "arrayLen"
-        case 1003: return "arrayFill"
-        case 1004: return "arrayCopy"
-        case 1005: return "arrayInitData"
-        case 1006: return "arrayInitElem"
-        case 1007: return "refTest"
-        case 1008: return "refCast"
-        case 1009: return "brIfCast"
-        case 1010: return "brIfNotCast"
-        case 1011: return "selectMemory"
-        case 1012: return "selectSharedMemory"
+        case 457: return "i64Add128"
+        case 458: return "i64Sub128"
+        case 459: return "i64MulWideS"
+        case 460: return "i64MulWideU"
+        case 461: return "i32AtomicLoad"
+        case 462: return "i64AtomicLoad"
+        case 463: return "i32AtomicLoad8U"
+        case 464: return "i32AtomicLoad16U"
+        case 465: return "i64AtomicLoad8U"
+        case 466: return "i64AtomicLoad16U"
+        case 467: return "i64AtomicLoad32U"
+        case 468: return "i32AtomicStore"
+        case 469: return "i64AtomicStore"
+        case 470: return "i32AtomicStore8"
+        case 471: return "i32AtomicStore16"
+        case 472: return "i64AtomicStore8"
+        case 473: return "i64AtomicStore16"
+        case 474: return "i64AtomicStore32"
+        case 475: return "i32AtomicRmwAdd"
+        case 476: return "i64AtomicRmwAdd"
+        case 477: return "i32AtomicRmwSub"
+        case 478: return "i64AtomicRmwSub"
+        case 479: return "i32AtomicRmwAnd"
+        case 480: return "i64AtomicRmwAnd"
+        case 481: return "i32AtomicRmwOr"
+        case 482: return "i64AtomicRmwOr"
+        case 483: return "i32AtomicRmwXor"
+        case 484: return "i64AtomicRmwXor"
+        case 485: return "i32AtomicRmwXchg"
+        case 486: return "i64AtomicRmwXchg"
+        case 487: return "i32AtomicRmw8AddU"
+        case 488: return "i64AtomicRmw8AddU"
+        case 489: return "i32AtomicRmw8SubU"
+        case 490: return "i64AtomicRmw8SubU"
+        case 491: return "i32AtomicRmw8AndU"
+        case 492: return "i64AtomicRmw8AndU"
+        case 493: return "i32AtomicRmw8OrU"
+        case 494: return "i64AtomicRmw8OrU"
+        case 495: return "i32AtomicRmw8XorU"
+        case 496: return "i64AtomicRmw8XorU"
+        case 497: return "i32AtomicRmw8XchgU"
+        case 498: return "i64AtomicRmw8XchgU"
+        case 499: return "i32AtomicRmw16AddU"
+        case 500: return "i64AtomicRmw16AddU"
+        case 501: return "i32AtomicRmw16SubU"
+        case 502: return "i64AtomicRmw16SubU"
+        case 503: return "i32AtomicRmw16AndU"
+        case 504: return "i64AtomicRmw16AndU"
+        case 505: return "i32AtomicRmw16OrU"
+        case 506: return "i64AtomicRmw16OrU"
+        case 507: return "i32AtomicRmw16XorU"
+        case 508: return "i64AtomicRmw16XorU"
+        case 509: return "i32AtomicRmw16XchgU"
+        case 510: return "i64AtomicRmw16XchgU"
+        case 511: return "i64AtomicRmw32AddU"
+        case 512: return "i64AtomicRmw32SubU"
+        case 513: return "i64AtomicRmw32AndU"
+        case 514: return "i64AtomicRmw32OrU"
+        case 515: return "i64AtomicRmw32XorU"
+        case 516: return "i64AtomicRmw32XchgU"
+        case 517: return "i32AtomicRmwCmpxchg"
+        case 518: return "i64AtomicRmwCmpxchg"
+        case 519: return "i32AtomicRmw8CmpxchgU"
+        case 520: return "i32AtomicRmw16CmpxchgU"
+        case 521: return "i64AtomicRmw8CmpxchgU"
+        case 522: return "i64AtomicRmw16CmpxchgU"
+        case 523: return "i64AtomicRmw32CmpxchgU"
+        case 524: return "memoryAtomicWait32"
+        case 525: return "memoryAtomicWait64"
+        case 526: return "memoryAtomicNotify"
+        case 527: return "atomicFence"
+        case 528: return "throwTag"
+        case 529: return "throwRef"
+        case 530: return "catchHandlers"
+        case 531: return "catchHandlersEnd"
+        case 532: return "brIfI32Eq"
+        case 533: return "brIfI32Ne"
+        case 534: return "brIfI32LtS"
+        case 535: return "brIfI32LtU"
+        case 536: return "brIfI32GtS"
+        case 537: return "brIfI32GtU"
+        case 538: return "brIfI32LeS"
+        case 539: return "brIfI32LeU"
+        case 540: return "brIfI32GeS"
+        case 541: return "brIfI32GeU"
+        case 542: return "brIfI64Eq"
+        case 543: return "brIfI64Ne"
+        case 544: return "brIfI64LtS"
+        case 545: return "brIfI64LtU"
+        case 546: return "brIfI64GtS"
+        case 547: return "brIfI64GtU"
+        case 548: return "brIfI64LeS"
+        case 549: return "brIfI64LeU"
+        case 550: return "brIfI64GeS"
+        case 551: return "brIfI64GeU"
+        case 552: return "returnCrossInstance"
+        case 553: return "memoryOutOfBoundsTrap"
+        case 554: return "unalignedAtomicTrap"
+        case 555: return "brIfF32Eq"
+        case 556: return "brIfF32Ne"
+        case 557: return "brIfF32Lt"
+        case 558: return "brIfF32Le"
+        case 559: return "brIfNotF32Lt"
+        case 560: return "brIfNotF32Le"
+        case 561: return "brIfF64Eq"
+        case 562: return "brIfF64Ne"
+        case 563: return "brIfF64Lt"
+        case 564: return "brIfF64Le"
+        case 565: return "brIfNotF64Lt"
+        case 566: return "brIfNotF64Le"
+        case 567: return "f32AddAdd"
+        case 568: return "f32AddSub"
+        case 569: return "f32AddMul"
+        case 570: return "f32SubAdd"
+        case 571: return "f32SubSub"
+        case 572: return "f32SubMul"
+        case 573: return "f32MulAdd"
+        case 574: return "f32MulSub"
+        case 575: return "f32MulMul"
+        case 576: return "f64AddAdd"
+        case 577: return "f64AddSub"
+        case 578: return "f64AddMul"
+        case 579: return "f64SubAdd"
+        case 580: return "f64SubSub"
+        case 581: return "f64SubMul"
+        case 582: return "f64MulAdd"
+        case 583: return "f64MulSub"
+        case 584: return "f64MulMul"
+        case 585: return "brIfI32And"
+        case 586: return "brIfNotI32And"
+        case 587: return "brIfI64And"
+        case 588: return "brIfNotI64And"
+        case 589: return "i32ShlAdd"
+        case 590: return "i32MulAdd"
+        case 591: return "i32AddAdd"
+        case 592: return "i32AndAdd"
+        case 593: return "i32ShrUAnd"
+        case 594: return "i32OrAnd"
+        case 595: return "i32ShrUAdd"
+        case 596: return "i32SubAnd"
+        case 597: return "i32ShlOr"
+        case 598: return "i32AddAnd"
+        case 599: return "i32ShrUOr"
+        case 600: return "i32XorShrU"
+        case 601: return "i32AddSub"
+        case 602: return "i32XorShl"
+        case 603: return "i32SubAdd"
+        case 604: return "i32AndShl"
+        case 605: return "i64XorRotl"
+        case 606: return "i64MulAdd"
+        case 607: return "i64ShlAnd"
+        case 608: return "i64AndMul"
+        case 609: return "i64ShlOr"
+        case 610: return "i64XorAnd"
+        case 611: return "i64MulXor"
+        case 612: return "i64AndXor"
+        case 613: return "i64RotlXor"
+        case 614: return "i64SubAnd"
+        case 615: return "i64XorXor"
+        case 616: return "i64OrOr"
+        case 617: return "i64ShrUAnd"
+        case 618: return "i64AndAnd"
+        case 619: return "i64XorMul"
+        case 620: return "i64XorShrU"
+        case 621: return "i32MulSubRev"
+        case 622: return "i32AddToAcc"
+        case 623: return "i32SubToAcc"
+        case 624: return "i32MulToAcc"
+        case 625: return "i32AndToAcc"
+        case 626: return "i32OrToAcc"
+        case 627: return "i32XorToAcc"
+        case 628: return "i32ShlToAcc"
+        case 629: return "i32ShrSToAcc"
+        case 630: return "i32ShrUToAcc"
+        case 631: return "i32RotlToAcc"
+        case 632: return "i32RotrToAcc"
+        case 633: return "i64AddToAcc"
+        case 634: return "i64SubToAcc"
+        case 635: return "i64MulToAcc"
+        case 636: return "i64AndToAcc"
+        case 637: return "i64OrToAcc"
+        case 638: return "i64XorToAcc"
+        case 639: return "i64ShlToAcc"
+        case 640: return "i64ShrSToAcc"
+        case 641: return "i64ShrUToAcc"
+        case 642: return "i64RotlToAcc"
+        case 643: return "i64RotrToAcc"
+        case 644: return "i32AddFromAcc"
+        case 645: return "i32SubFromAcc"
+        case 646: return "i32MulFromAcc"
+        case 647: return "i32AndFromAcc"
+        case 648: return "i32OrFromAcc"
+        case 649: return "i32XorFromAcc"
+        case 650: return "i32ShlFromAcc"
+        case 651: return "i32ShrSFromAcc"
+        case 652: return "i32ShrUFromAcc"
+        case 653: return "i32RotlFromAcc"
+        case 654: return "i32RotrFromAcc"
+        case 655: return "i64AddFromAcc"
+        case 656: return "i64SubFromAcc"
+        case 657: return "i64MulFromAcc"
+        case 658: return "i64AndFromAcc"
+        case 659: return "i64OrFromAcc"
+        case 660: return "i64XorFromAcc"
+        case 661: return "i64ShlFromAcc"
+        case 662: return "i64ShrSFromAcc"
+        case 663: return "i64ShrUFromAcc"
+        case 664: return "i64RotlFromAcc"
+        case 665: return "i64RotrFromAcc"
+        case 666: return "i32AddInAcc"
+        case 667: return "i32SubInAcc"
+        case 668: return "i32MulInAcc"
+        case 669: return "i32AndInAcc"
+        case 670: return "i32OrInAcc"
+        case 671: return "i32XorInAcc"
+        case 672: return "i32ShlInAcc"
+        case 673: return "i32ShrSInAcc"
+        case 674: return "i32ShrUInAcc"
+        case 675: return "i32RotlInAcc"
+        case 676: return "i32RotrInAcc"
+        case 677: return "i64AddInAcc"
+        case 678: return "i64SubInAcc"
+        case 679: return "i64MulInAcc"
+        case 680: return "i64AndInAcc"
+        case 681: return "i64OrInAcc"
+        case 682: return "i64XorInAcc"
+        case 683: return "i64ShlInAcc"
+        case 684: return "i64ShrSInAcc"
+        case 685: return "i64ShrUInAcc"
+        case 686: return "i64RotlInAcc"
+        case 687: return "i64RotrInAcc"
+        case 688: return "brIfI32EqAcc"
+        case 689: return "brIfI32NeAcc"
+        case 690: return "brIfI32LtSAcc"
+        case 691: return "brIfI32LtUAcc"
+        case 692: return "brIfI32GtSAcc"
+        case 693: return "brIfI32GtUAcc"
+        case 694: return "brIfI32LeSAcc"
+        case 695: return "brIfI32LeUAcc"
+        case 696: return "brIfI32GeSAcc"
+        case 697: return "brIfI32GeUAcc"
+        case 698: return "brIfI64EqAcc"
+        case 699: return "brIfI64NeAcc"
+        case 700: return "brIfI64LtSAcc"
+        case 701: return "brIfI64LtUAcc"
+        case 702: return "brIfI64GtSAcc"
+        case 703: return "brIfI64GtUAcc"
+        case 704: return "brIfI64LeSAcc"
+        case 705: return "brIfI64LeUAcc"
+        case 706: return "brIfI64GeSAcc"
+        case 707: return "brIfI64GeUAcc"
+        case 708: return "brIfAcc"
+        case 709: return "brIfNotAcc"
+        case 710: return "globalGetToAcc"
+        case 711: return "i32LoadToAcc"
+        case 712: return "i64LoadToAcc"
+        case 713: return "f32LoadToAcc"
+        case 714: return "f64LoadToAcc"
+        case 715: return "i32Load8SToAcc"
+        case 716: return "i32Load8UToAcc"
+        case 717: return "i32Load16SToAcc"
+        case 718: return "i32Load16UToAcc"
+        case 719: return "i64Load8SToAcc"
+        case 720: return "i64Load8UToAcc"
+        case 721: return "i64Load16SToAcc"
+        case 722: return "i64Load16UToAcc"
+        case 723: return "i64Load32SToAcc"
+        case 724: return "i64Load32UToAcc"
+        case 725: return "i32LoadFromAcc"
+        case 726: return "i64LoadFromAcc"
+        case 727: return "f32LoadFromAcc"
+        case 728: return "f64LoadFromAcc"
+        case 729: return "i32Load8SFromAcc"
+        case 730: return "i32Load8UFromAcc"
+        case 731: return "i32Load16SFromAcc"
+        case 732: return "i32Load16UFromAcc"
+        case 733: return "i64Load8SFromAcc"
+        case 734: return "i64Load8UFromAcc"
+        case 735: return "i64Load16SFromAcc"
+        case 736: return "i64Load16UFromAcc"
+        case 737: return "i64Load32SFromAcc"
+        case 738: return "i64Load32UFromAcc"
+        case 739: return "i32LoadInAcc"
+        case 740: return "i64LoadInAcc"
+        case 741: return "f32LoadInAcc"
+        case 742: return "f64LoadInAcc"
+        case 743: return "i32Load8SInAcc"
+        case 744: return "i32Load8UInAcc"
+        case 745: return "i32Load16SInAcc"
+        case 746: return "i32Load16UInAcc"
+        case 747: return "i64Load8SInAcc"
+        case 748: return "i64Load8UInAcc"
+        case 749: return "i64Load16SInAcc"
+        case 750: return "i64Load16UInAcc"
+        case 751: return "i64Load32SInAcc"
+        case 752: return "i64Load32UInAcc"
+        case 753: return "i32StoreFromAcc"
+        case 754: return "i64StoreFromAcc"
+        case 755: return "f32StoreFromAcc"
+        case 756: return "f64StoreFromAcc"
+        case 757: return "i32Store8FromAcc"
+        case 758: return "i32Store16FromAcc"
+        case 759: return "i64Store8FromAcc"
+        case 760: return "i64Store16FromAcc"
+        case 761: return "i64Store32FromAcc"
+        case 762: return "i32StoreAddrFromAcc"
+        case 763: return "i64StoreAddrFromAcc"
+        case 764: return "f32StoreAddrFromAcc"
+        case 765: return "f64StoreAddrFromAcc"
+        case 766: return "i32Store8AddrFromAcc"
+        case 767: return "i32Store16AddrFromAcc"
+        case 768: return "i64Store8AddrFromAcc"
+        case 769: return "i64Store16AddrFromAcc"
+        case 770: return "i64Store32AddrFromAcc"
+        case 771: return "f64AddToAcc"
+        case 772: return "f64AddFromAcc"
+        case 773: return "f64AddInAcc"
+        case 774: return "f64SubToAcc"
+        case 775: return "f64SubFromAcc"
+        case 776: return "f64SubInAcc"
+        case 777: return "f64SubFromAccRev"
+        case 778: return "f64SubInAccRev"
+        case 779: return "f64MulToAcc"
+        case 780: return "f64MulFromAcc"
+        case 781: return "f64MulInAcc"
+        case 782: return "f64DivToAcc"
+        case 783: return "f64DivFromAcc"
+        case 784: return "f64DivInAcc"
+        case 785: return "f64DivFromAccRev"
+        case 786: return "f64DivInAccRev"
+        case 787: return "f64AddAddToAcc"
+        case 788: return "f64AddSubToAcc"
+        case 789: return "f64AddMulToAcc"
+        case 790: return "f64SubAddToAcc"
+        case 791: return "f64SubSubToAcc"
+        case 792: return "f64SubMulToAcc"
+        case 793: return "f64MulAddToAcc"
+        case 794: return "f64MulSubToAcc"
+        case 795: return "f64MulMulToAcc"
+        case 796: return "brIfF64EqAcc"
+        case 797: return "brIfF64NeAcc"
+        case 798: return "brIfF64LtAcc"
+        case 799: return "brIfF64LeAcc"
+        case 800: return "brIfF64GtAcc"
+        case 801: return "brIfF64GeAcc"
+        case 802: return "brIfNotF64LtAcc"
+        case 803: return "brIfNotF64LeAcc"
+        case 804: return "brIfNotF64GtAcc"
+        case 805: return "brIfNotF64GeAcc"
+        case 806: return "f64SqrtToAcc"
+        case 807: return "f64LoadToFAcc"
+        case 808: return "f64LoadFromAccToFAcc"
+        case 809: return "f64StoreFromFAcc"
+        case 810: return "i32AddImm"
+        case 811: return "i32MulImm"
+        case 812: return "i32AndImm"
+        case 813: return "i32OrImm"
+        case 814: return "i32XorImm"
+        case 815: return "i32ShlImm"
+        case 816: return "i32ShrSImm"
+        case 817: return "i32ShrUImm"
+        case 818: return "i32RotlImm"
+        case 819: return "i32RotrImm"
+        case 820: return "i64AddImm"
+        case 821: return "i64MulImm"
+        case 822: return "i64AndImm"
+        case 823: return "i64OrImm"
+        case 824: return "i64XorImm"
+        case 825: return "i64ShlImm"
+        case 826: return "i64ShrSImm"
+        case 827: return "i64ShrUImm"
+        case 828: return "i64RotlImm"
+        case 829: return "i64RotrImm"
+        case 830: return "i32EqImm"
+        case 831: return "i32NeImm"
+        case 832: return "i32LtSImm"
+        case 833: return "i32LtUImm"
+        case 834: return "i32GtSImm"
+        case 835: return "i32GtUImm"
+        case 836: return "i32LeSImm"
+        case 837: return "i32LeUImm"
+        case 838: return "i32GeSImm"
+        case 839: return "i32GeUImm"
+        case 840: return "i64EqImm"
+        case 841: return "i64NeImm"
+        case 842: return "i64LtSImm"
+        case 843: return "i64LtUImm"
+        case 844: return "i64GtSImm"
+        case 845: return "i64GtUImm"
+        case 846: return "i64LeSImm"
+        case 847: return "i64LeUImm"
+        case 848: return "i64GeSImm"
+        case 849: return "i64GeUImm"
+        case 850: return "brIfI32EqImm"
+        case 851: return "brIfI32NeImm"
+        case 852: return "brIfI32LtSImm"
+        case 853: return "brIfI32LtUImm"
+        case 854: return "brIfI32GtSImm"
+        case 855: return "brIfI32GtUImm"
+        case 856: return "brIfI32LeSImm"
+        case 857: return "brIfI32LeUImm"
+        case 858: return "brIfI32GeSImm"
+        case 859: return "brIfI32GeUImm"
+        case 860: return "brIfI64EqImm"
+        case 861: return "brIfI64NeImm"
+        case 862: return "brIfI64LtSImm"
+        case 863: return "brIfI64LtUImm"
+        case 864: return "brIfI64GtSImm"
+        case 865: return "brIfI64GtUImm"
+        case 866: return "brIfI64LeSImm"
+        case 867: return "brIfI64LeUImm"
+        case 868: return "brIfI64GeSImm"
+        case 869: return "brIfI64GeUImm"
+        case 870: return "brIfI32AndImm"
+        case 871: return "brIfNotI32AndImm"
+        case 872: return "brIfI64AndImm"
+        case 873: return "brIfNotI64AndImm"
+        case 874: return "i32AddImmToAcc"
+        case 875: return "i32MulImmToAcc"
+        case 876: return "i32AndImmToAcc"
+        case 877: return "i32OrImmToAcc"
+        case 878: return "i32XorImmToAcc"
+        case 879: return "i32ShlImmToAcc"
+        case 880: return "i32ShrSImmToAcc"
+        case 881: return "i32ShrUImmToAcc"
+        case 882: return "i32RotlImmToAcc"
+        case 883: return "i32RotrImmToAcc"
+        case 884: return "i64AddImmToAcc"
+        case 885: return "i64MulImmToAcc"
+        case 886: return "i64AndImmToAcc"
+        case 887: return "i64OrImmToAcc"
+        case 888: return "i64XorImmToAcc"
+        case 889: return "i64ShlImmToAcc"
+        case 890: return "i64ShrSImmToAcc"
+        case 891: return "i64ShrUImmToAcc"
+        case 892: return "i64RotlImmToAcc"
+        case 893: return "i64RotrImmToAcc"
+        case 894: return "i32AddToAccAndSlot"
+        case 895: return "i32SubToAccAndSlot"
+        case 896: return "i32MulToAccAndSlot"
+        case 897: return "i32AndToAccAndSlot"
+        case 898: return "i32OrToAccAndSlot"
+        case 899: return "i32XorToAccAndSlot"
+        case 900: return "i32ShlToAccAndSlot"
+        case 901: return "i32ShrSToAccAndSlot"
+        case 902: return "i32ShrUToAccAndSlot"
+        case 903: return "i32RotlToAccAndSlot"
+        case 904: return "i32RotrToAccAndSlot"
+        case 905: return "i64AddToAccAndSlot"
+        case 906: return "i64SubToAccAndSlot"
+        case 907: return "i64MulToAccAndSlot"
+        case 908: return "i64AndToAccAndSlot"
+        case 909: return "i64OrToAccAndSlot"
+        case 910: return "i64XorToAccAndSlot"
+        case 911: return "i64ShlToAccAndSlot"
+        case 912: return "i64ShrSToAccAndSlot"
+        case 913: return "i64ShrUToAccAndSlot"
+        case 914: return "i64RotlToAccAndSlot"
+        case 915: return "i64RotrToAccAndSlot"
+        case 916: return "i32AddImmToAccAndSlot"
+        case 917: return "i32MulImmToAccAndSlot"
+        case 918: return "i32AndImmToAccAndSlot"
+        case 919: return "i32OrImmToAccAndSlot"
+        case 920: return "i32XorImmToAccAndSlot"
+        case 921: return "i32ShlImmToAccAndSlot"
+        case 922: return "i32ShrSImmToAccAndSlot"
+        case 923: return "i32ShrUImmToAccAndSlot"
+        case 924: return "i32RotlImmToAccAndSlot"
+        case 925: return "i32RotrImmToAccAndSlot"
+        case 926: return "i64AddImmToAccAndSlot"
+        case 927: return "i64MulImmToAccAndSlot"
+        case 928: return "i64AndImmToAccAndSlot"
+        case 929: return "i64OrImmToAccAndSlot"
+        case 930: return "i64XorImmToAccAndSlot"
+        case 931: return "i64ShlImmToAccAndSlot"
+        case 932: return "i64ShrSImmToAccAndSlot"
+        case 933: return "i64ShrUImmToAccAndSlot"
+        case 934: return "i64RotlImmToAccAndSlot"
+        case 935: return "i64RotrImmToAccAndSlot"
+        case 936: return "i32LoadToAccAndSlot"
+        case 937: return "i64LoadToAccAndSlot"
+        case 938: return "f32LoadToAccAndSlot"
+        case 939: return "f64LoadToAccAndSlot"
+        case 940: return "i32Load8SToAccAndSlot"
+        case 941: return "i32Load8UToAccAndSlot"
+        case 942: return "i32Load16SToAccAndSlot"
+        case 943: return "i32Load16UToAccAndSlot"
+        case 944: return "i64Load8SToAccAndSlot"
+        case 945: return "i64Load8UToAccAndSlot"
+        case 946: return "i64Load16SToAccAndSlot"
+        case 947: return "i64Load16UToAccAndSlot"
+        case 948: return "i64Load32SToAccAndSlot"
+        case 949: return "i64Load32UToAccAndSlot"
+        case 950: return "copyStackAccToSlot"
+        case 951: return "selectAcc"
+        case 952: return "copyStack2"
+        case 953: return "selectI32Eq"
+        case 954: return "selectI32LtS"
+        case 955: return "selectI32LtU"
+        case 956: return "selectI32EqImm"
+        case 957: return "selectI32LtSImm"
+        case 958: return "selectI32LtUImm"
+        case 959: return "selectI32GtSImm"
+        case 960: return "selectI32GtUImm"
+        case 961: return "selectI64Eq"
+        case 962: return "selectI64LtS"
+        case 963: return "selectI64LtU"
+        case 964: return "selectI64EqImm"
+        case 965: return "selectI64LtSImm"
+        case 966: return "selectI64LtUImm"
+        case 967: return "selectI64GtSImm"
+        case 968: return "selectI64GtUImm"
+        case 969: return "i32LoadWithCopy"
+        case 970: return "i64LoadWithCopy"
+        case 971: return "f32LoadWithCopy"
+        case 972: return "f64LoadWithCopy"
+        case 973: return "i32Load8SWithCopy"
+        case 974: return "i32Load8UWithCopy"
+        case 975: return "i32Load16SWithCopy"
+        case 976: return "i32Load16UWithCopy"
+        case 977: return "i64Load8SWithCopy"
+        case 978: return "i64Load8UWithCopy"
+        case 979: return "i64Load16SWithCopy"
+        case 980: return "i64Load16UWithCopy"
+        case 981: return "i64Load32SWithCopy"
+        case 982: return "i64Load32UWithCopy"
+        case 983: return "consumeFuel"
+        case 984: return "outOfFuelTrap"
+        case 985: return "checkEpoch"
+        case 986: return "epochDeadlineTrap"
+        case 987: return "callRef"
+        case 988: return "returnCallRef"
+        case 989: return "refAsNonNull"
+        case 990: return "brIfNull"
+        case 991: return "brIfNotNull"
+        case 992: return "refI31"
+        case 993: return "i31GetS"
+        case 994: return "i31GetU"
+        case 995: return "structNew"
+        case 996: return "structNewDefault"
+        case 997: return "structGet"
+        case 998: return "structSet"
+        case 999: return "arrayNew"
+        case 1000: return "arrayNewDefault"
+        case 1001: return "arrayNewFixed"
+        case 1002: return "arrayNewData"
+        case 1003: return "arrayNewElem"
+        case 1004: return "arrayGet"
+        case 1005: return "arraySet"
+        case 1006: return "arrayLen"
+        case 1007: return "arrayFill"
+        case 1008: return "arrayCopy"
+        case 1009: return "arrayInitData"
+        case 1010: return "arrayInitElem"
+        case 1011: return "refTest"
+        case 1012: return "refCast"
+        case 1013: return "brIfCast"
+        case 1014: return "brIfNotCast"
+        case 1015: return "selectMemory"
+        case 1016: return "selectSharedMemory"
         default: fatalError("Unknown instruction index: \(opcode)")
         }
     }
