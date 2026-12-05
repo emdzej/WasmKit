@@ -26,16 +26,21 @@
     /// that the process never accesses WasmKit state from more than one thread,
     /// so plain storage without a lock is enough.
     struct PlatformMutex<State>: ~Copyable, @unchecked Sendable {
-        private var state: State
+        /// A box, so that a `let` mutex can change its state as the locking one can.
+        private final class Storage {
+            var state: State
+            init(_ state: consuming State) { self.state = state }
+        }
+        private let storage: Storage
 
         init(_ initial: consuming State) {
-            self.state = initial
+            self.storage = Storage(initial)
         }
 
-        mutating func withLock<Result, E: Error>(
+        borrowing func withLock<Result, E: Error>(
             _ body: (inout State) throws(E) -> Result
         ) throws(E) -> Result {
-            try body(&state)
+            try body(&storage.state)
         }
     }
 #endif

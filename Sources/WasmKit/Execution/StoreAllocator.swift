@@ -232,7 +232,7 @@ class StoreAllocator {
             componentInstances = BumpAllocator(initialCapacity: 2)
             componentFunctions = BumpAllocator(initialCapacity: 16)
         #endif
-        gcHeap.rootScanner = { [unowned self] marker in
+        gcHeap.rootScanner = { [unowned(unsafe) self] marker in
             self.scanGCRoots(&marker)
         }
     }

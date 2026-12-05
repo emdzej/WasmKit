@@ -630,7 +630,7 @@ struct EncoderTests {
         var script = try parseWAST(try String(contentsOf: wast, encoding: .utf8), features: Spectest.deriveFeatureSet(wast: wast))
         var checked = 0
         while let (result, location) = script.nextDirectiveResult() {
-            guard case .assertInvalid(let module, let message) = try result.get(), case .text(var wat) = module.source else { continue }
+            guard case .assertInvalid(let module, let message) = try result.get(), case .text(let wat) = module.source else { continue }
             let line = location.computeLineAndColumn().line
             do {
                 _ = try wat.encode()

@@ -278,7 +278,7 @@ struct FileDescriptor: Sendable, Hashable {
         private static func withIOVecs<R>(
             _ buffers: [UnsafeMutableRawBufferPointer], _ body: (UnsafePointer<iovec>, CInt) throws -> R
         ) throws -> R {
-            let iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: $0.count) }
+            let iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
             return try iovecs.withUnsafeBufferPointer { try body($0.baseAddress!, CInt(iovecs.count)) }
         }
     #endif
@@ -669,7 +669,7 @@ struct FileDescriptor: Sendable, Hashable {
         into buffers: [UnsafeMutableRawBufferPointer], peek: Bool, waitAll: Bool
     ) throws -> (count: Int, truncated: Bool) {
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: $0.count) }
+            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
             var flags: CInt = 0
             if peek { flags |= CInt(MSG_PEEK) }
             if waitAll { flags |= CInt(MSG_WAITALL) }
@@ -689,7 +689,7 @@ struct FileDescriptor: Sendable, Hashable {
     /// that has gone makes it fail with `EPIPE` rather than raise `SIGPIPE`.
     func send(_ buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: $0.count) }
+            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
             #if canImport(Darwin)
                 // Darwin has no MSG_NOSIGNAL: the socket is set not to raise it instead.
                 var on: CInt = 1

@@ -84,7 +84,7 @@ struct CustomPageSizeTests {
             for growth in [0, 1, 70_000, 5] {
                 #expect(try call("grow", growth) == [.i32(UInt32(size))])
                 size += growth
-                try call("store", size - 1)
+                _ = try call("store", size - 1)
                 #expect(try call("load", size - 1) == [.i32(7)])
                 #expect(try call("atomic", size - 1) == [.i32(7)])
                 #expect(throws: Trap.self) { try call("load", size) }
