@@ -528,6 +528,21 @@ import WasmTypes
             .FD_FILESTAT_SET_TIMES,
         ]
 
+        /// The rights of an open file, but reading and writing, which it has as it was opened.
+        public static let FILE_BASE_RIGHTS: Rights = [
+            .FD_DATASYNC,
+            .FD_SEEK,
+            .FD_FDSTAT_SET_FLAGS,
+            .FD_SYNC,
+            .FD_TELL,
+            .FD_ADVISE,
+            .FD_ALLOCATE,
+            .FD_FILESTAT_GET,
+            .FD_FILESTAT_SET_SIZE,
+            .FD_FILESTAT_SET_TIMES,
+            .POLL_FD_READWRITE,
+        ]
+
         public static let DIRECTORY_INHERITING_RIGHTS: Rights = DIRECTORY_BASE_RIGHTS.union([
             .FD_DATASYNC,
             .FD_READ,
@@ -866,9 +881,17 @@ final class WASIImplementation: Sendable {
     ///
     /// The entry's resource stays open until `body` returns, even if another
     /// guest thread closes or renumbers `fd` meanwhile; see ``FdSlot``.
-    private func withEntry<R>(_ fd: WASIAbi.Fd, _ body: (FdEntry) throws -> R) throws -> R {
-        guard let slot = fdTable.withLock({ $0.acquire(fd) }) else {
+    private func withEntry<R>(
+        _ fd: WASIAbi.Fd, requiring rights: WASIAbi.Rights = [], _ body: (FdEntry) throws -> R
+    ) throws -> R {
+        guard let (slot, limit) = fdTable.withLock({ table in table.acquire(fd).map { ($0, $0.rightsLimit) } }) else {
             throw WASIAbi.Errno.EBADF
+        }
+        if let limit, !limit.base.isSuperset(of: rights) {
+            if let toClose = fdTable.withLock({ $0.release(slot) }) {
+                try? toClose.asEntry().close()
+            }
+            throw WASIAbi.Errno.ENOTCAPABLE
         }
         defer {
             // The guest already got `fd_close`'s result, and this call reports
@@ -881,8 +904,10 @@ final class WASIImplementation: Sendable {
     }
 
     /// Runs `body` with the file at `fd`, throwing EBADF if there is none.
-    private func withFile<R>(_ fd: WASIAbi.Fd, _ body: (any WASIFile) throws -> R) throws -> R {
-        try withEntry(fd) { entry in
+    private func withFile<R>(
+        _ fd: WASIAbi.Fd, requiring rights: WASIAbi.Rights = [], _ body: (any WASIFile) throws -> R
+    ) throws -> R {
+        try withEntry(fd, requiring: rights) { entry in
             guard case .file(let fileEntry) = entry else {
                 throw WASIAbi.Errno.EBADF
             }
@@ -999,14 +1024,9 @@ final class WASIImplementation: Sendable {
 
     /// Force the allocation of space in a file.
     func fd_allocate(fd: WASIAbi.Fd, offset: WASIAbi.FileSize, length: WASIAbi.FileSize) throws {
-        try fdTable.withLock { table in
-            guard table[fd] != nil else {
-                throw WASIAbi.Errno.EBADF
-            }
+        try withFile(fd, requiring: .FD_ALLOCATE) { fileEntry in
+            try fileEntry.allocate(offset: offset, length: length)
         }
-        // This operation has been removed in preview 2 and is not supported across all linux
-        // filesystems, and has no support on macos or windows, so just return ENOTSUP now.
-        throw WASIAbi.Errno.ENOTSUP
     }
 
     /// Close a file descriptor.
@@ -1028,7 +1048,12 @@ final class WASIImplementation: Sendable {
     /// Get the attributes of a file descriptor.
     /// - Parameter fileDescriptor: File descriptor to get attribute.
     func fd_fdstat_get(fileDescriptor: UInt32) throws -> WASIAbi.FdStat {
-        try withEntry(fileDescriptor) { entry in
+        try fdStat(fileDescriptor)
+    }
+
+    /// The status of `fd`, with the rights `fd_fdstat_set_rights` left it.
+    private func fdStat(_ fd: WASIAbi.Fd) throws -> WASIAbi.FdStat {
+        let stat = try withEntry(fd) { entry in
             switch entry {
             case .file(let entry):
                 return try entry.fdStat()
@@ -1041,6 +1066,12 @@ final class WASIImplementation: Sendable {
                 )
             }
         }
+        guard let limit = fdTable.withLock({ $0.rightsLimit(of: fd) }) else { return stat }
+        return WASIAbi.FdStat(
+            fsFileType: stat.fsFileType, fsFlags: stat.fsFlags,
+            fsRightsBase: stat.fsRightsBase.intersection(limit.base),
+            fsRightsInheriting: stat.fsRightsInheriting.intersection(limit.inheriting)
+        )
     }
 
     /// Adjust the flags associated with a file descriptor.
@@ -1056,7 +1087,16 @@ final class WASIImplementation: Sendable {
         fsRightsBase: WASIAbi.Rights,
         fsRightsInheriting: WASIAbi.Rights
     ) throws {
-        throw WASIAbi.Errno.ENOTSUP
+        // Rights can only be taken away: asking for one the descriptor lacks fails.
+        let current = try fdStat(fd)
+        guard current.fsRightsBase.isSuperset(of: fsRightsBase),
+            current.fsRightsInheriting.isSuperset(of: fsRightsInheriting)
+        else {
+            throw WASIAbi.Errno.ENOTCAPABLE
+        }
+        try fdTable.withLock { table throws(WASIAbi.Errno) in
+            try table.setRightsLimit(fd, base: fsRightsBase, inheriting: fsRightsInheriting)
+        }
     }
 
     /// Return the attributes of an open file.
@@ -1089,7 +1129,7 @@ final class WASIImplementation: Sendable {
         offset: WASIAbi.FileSize,
         memory: M
     ) throws -> WASIAbi.Size {
-        return try withFile(fd) { fileEntry in
+        return try withFile(fd, requiring: .FD_READ) { fileEntry in
             try fileEntry.pread(into: GuestBuffers(iovs: iovs, memory: memory), offset: offset)
         }
     }
@@ -1136,7 +1176,7 @@ final class WASIImplementation: Sendable {
         offset: WASIAbi.FileSize,
         memory: M
     ) throws -> WASIAbi.Size {
-        return try withFile(fd) { fileEntry in
+        return try withFile(fd, requiring: .FD_WRITE) { fileEntry in
             try fileEntry.pwrite(vectored: GuestBuffers(iovs: iovs, memory: memory), offset: offset)
         }
     }
@@ -1147,7 +1187,7 @@ final class WASIImplementation: Sendable {
         iovs: UnsafeGuestBufferPointer<WASIAbi.IOVec>,
         memory: M
     ) throws -> WASIAbi.Size {
-        return try withFile(fd) { fileEntry in
+        return try withFile(fd, requiring: .FD_READ) { fileEntry in
             try fileEntry.read(into: GuestBuffers(iovs: iovs, memory: memory))
         }
     }
@@ -1223,7 +1263,7 @@ final class WASIImplementation: Sendable {
 
     /// Move the offset of a file descriptor.
     func fd_seek(fd: WASIAbi.Fd, offset: WASIAbi.FileDelta, whence: WASIAbi.Whence) throws -> WASIAbi.FileSize {
-        return try withFile(fd) { fileEntry in
+        return try withFile(fd, requiring: .FD_SEEK) { fileEntry in
             try fileEntry.seek(offset: offset, whence: whence)
         }
     }
@@ -1237,7 +1277,7 @@ final class WASIImplementation: Sendable {
 
     /// Return the current offset of a file descriptor.
     func fd_tell(fd: WASIAbi.Fd) throws -> WASIAbi.FileSize {
-        return try withFile(fd) { fileEntry in
+        return try withFile(fd, requiring: .FD_TELL) { fileEntry in
             try fileEntry.tell()
         }
     }
@@ -1252,7 +1292,7 @@ final class WASIImplementation: Sendable {
         ioVectors: UnsafeGuestBufferPointer<WASIAbi.IOVec>,
         memory: M
     ) throws -> UInt32 {
-        return try withFile(fileDescriptor) { entry in
+        return try withFile(fileDescriptor, requiring: .FD_WRITE) { entry in
             try entry.write(vectored: GuestBuffers(iovs: ioVectors, memory: memory))
         }
     }
@@ -1295,7 +1335,16 @@ final class WASIImplementation: Sendable {
         oldFd: WASIAbi.Fd, oldFlags: WASIAbi.LookupFlags, oldPath: String,
         newFd: WASIAbi.Fd, newPath: String
     ) throws {
-        throw WASIAbi.Errno.ENOTSUP
+        // Following a symlink at `oldPath` could link to a file outside the sandbox, so it is
+        // refused, as in wasmtime.
+        guard !oldFlags.contains(.SYMLINK_FOLLOW) else {
+            throw WASIAbi.Errno.EINVAL
+        }
+        try withDirectory(oldFd) { oldDirEntry in
+            try withDirectory(newFd) { newDirEntry in
+                try oldDirEntry.link(from: oldPath, toDir: newDirEntry, to: newPath)
+            }
+        }
     }
 
     /// Open a file or directory.

@@ -88,21 +88,7 @@ struct IntegrationTests {
                 ],
             ]
         #else
-            var tests: [String: Set<String>] = [
-                "WASI Rust tests": [
-                    "overwrite_preopen",
-                    "path_link",
-                    "dir_fd_op_failures",
-                    "path_filestat",
-                    "symlink_filestat",
-                    "path_open_read_write",
-                    "path_open_preopen",
-                    "fd_fdstat_set_rights",
-                    "file_allocate",
-                    "symlink_create",
-                ],
-                "WASI C tests": [],
-            ]
+            var tests: [String: Set<String>] = ["WASI C tests": []]
             #if os(Linux)
                 tests["WASI C tests"]?.insert("pwrite-with-append")
             #endif
@@ -165,18 +151,13 @@ struct IntegrationTests {
 
     func runTest(path: URL) throws {
         let manifestPath = path.deletingPathExtension().appendingPathExtension("json")
-        var manifest: CaseManifest
+        let manifest: CaseManifest
         if FileManager.default.fileExists(atPath: manifestPath.path) {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             manifest = try decoder.decode(CaseManifest.self, from: Data(contentsOf: manifestPath))
         } else {
             manifest = .empty
-        }
-
-        // HACK: WasmKit intentionally does not support fd_allocate
-        if path.lastPathComponent == "fd_advise.wasm" {
-            manifest.env = (manifest.env ?? [:]).merging(["NO_FD_ALLOCATE": "1"]) { _, new in new }
         }
 
         let suitePath = path.deletingLastPathComponent()

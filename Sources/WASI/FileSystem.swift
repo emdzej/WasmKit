@@ -50,6 +50,8 @@ extension WASIEntry {
     func fdStat() throws -> WASIAbi.FdStat
     func setFdStatFlags(_ flags: WASIAbi.Fdflags) throws
     func setFilestatSize(_ size: WASIAbi.FileSize) throws
+    /// Makes the file at least `offset + length` bytes long, as `fd_allocate` asks.
+    func allocate(offset: WASIAbi.FileSize, length: WASIAbi.FileSize) throws
     func sync() throws
     func datasync() throws
 
@@ -60,6 +62,12 @@ extension WASIEntry {
     func pwrite(vectored buffers: GuestBuffers, offset: WASIAbi.FileSize) throws -> WASIAbi.Size
     func read(into buffers: GuestBuffers) throws -> WASIAbi.Size
     func pread(into buffers: GuestBuffers, offset: WASIAbi.FileSize) throws -> WASIAbi.Size
+}
+
+extension WASIFile {
+    @_spi(WASIPlatform) public func allocate(offset: WASIAbi.FileSize, length: WASIAbi.FileSize) throws {
+        throw WASIAbi.Errno.ENOTSUP
+    }
 }
 
 /// A directory-like resource exposed to WASI guests.
@@ -75,6 +83,9 @@ extension WASIEntry {
     func removeFile(atPath path: String) throws
     func symlink(from sourcePath: String, to destPath: String) throws
     func rename(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String) throws
+    /// Creates a hard link at `destPath` in `newDir` to `sourcePath`, not following a symlink
+    /// there, as `path_link` asks.
+    func link(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String) throws
     func readEntries(cookie: WASIAbi.DirCookie) throws -> WASIReaddirEntries
     func attributes(path: String, symlinkFollow: Bool) throws -> WASIAbi.Filestat
     func setFilestatTimes(
@@ -82,6 +93,12 @@ extension WASIEntry {
         atim: WASIAbi.Timestamp, mtim: WASIAbi.Timestamp,
         fstFlags: WASIAbi.FstFlags, symlinkFollow: Bool
     ) throws
+}
+
+extension WASIDir {
+    @_spi(WASIPlatform) public func link(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String) throws {
+        throw WASIAbi.Errno.ENOTSUP
+    }
 }
 
 /// A single directory entry.
@@ -162,6 +179,9 @@ final class FdSlot: Sendable {
     // this is `nonisolated(unsafe)`.
     nonisolated(unsafe) fileprivate var users = 0
     nonisolated(unsafe) fileprivate var isRetired = false
+    /// The rights `fd_fdstat_set_rights` narrowed the descriptor to, or `nil` if it never did,
+    /// and the descriptor has all the rights its entry reports.
+    nonisolated(unsafe) var rightsLimit: (base: WASIAbi.Rights, inheriting: WASIAbi.Rights)?
 
     fileprivate init(_ entry: FdEntry) {
         self.entry = entry
@@ -209,6 +229,17 @@ struct FdTable {
             self.map[fd] = FdSlot(entry)
             return fd
         }
+    }
+
+    /// The rights `fd_fdstat_set_rights` narrowed `fd` to, if it did.
+    func rightsLimit(of fd: WASIAbi.Fd) -> (base: WASIAbi.Rights, inheriting: WASIAbi.Rights)? {
+        map[fd]?.rightsLimit
+    }
+
+    /// Narrows the rights of `fd`, which stays narrowed when renumbered.
+    func setRightsLimit(_ fd: WASIAbi.Fd, base: WASIAbi.Rights, inheriting: WASIAbi.Rights) throws(WASIAbi.Errno) {
+        guard let slot = map[fd] else { throw WASIAbi.Errno.EBADF }
+        slot.rightsLimit = (base, inheriting)
     }
 
     /// Marks the slot at `fd` as in use until a matching ``release(_:)``.

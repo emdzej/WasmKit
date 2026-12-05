@@ -100,9 +100,8 @@ extension DirEntry: WASIDir, FdWASIEntry {
             options.insert(.directory)
         }
 
-        if fdflags.contains(.APPEND) {
-            options.insert(.append)
-        }
+        // APPEND, NONBLOCK and the sync modes, which `fd_fdstat_get` then reports back.
+        options.formUnion(fdflags.platformOpenOptions)
 
         let mode: FileDescriptor.AccessMode
         switch (accessMode.contains(.read), accessMode.contains(.write)) {
@@ -134,6 +133,18 @@ extension DirEntry: WASIDir, FdWASIEntry {
         atim: WASIAbi.Timestamp, mtim: WASIAbi.Timestamp,
         fstFlags: WASIAbi.FstFlags, symlinkFollow: Bool
     ) throws {
+        let (access, modification) = try WASIAbi.Timestamp.platformTimeSpec(
+            atim: atim, mtim: mtim, fstFlags: fstFlags
+        )
+        if !symlinkFollow {
+            // A symlink cannot be opened to retime it, so the call goes through its directory.
+            // The last component is not followed, so it cannot lead out of the sandbox.
+            let result = try SandboxPrimitives.openParent(start: fd, path: path)
+            try result.withFields { dir, basename in
+                try dir.setTimes(at: basename, access: access, modification: modification, options: .noFollow)
+            }
+            return
+        }
         // `futimens` needs ownership, not write access: opening for writing would fail on
         // directories (EISDIR) and on read-only files the guest may still retime. With no
         // access mode, `openFile` opens read-only.
@@ -142,9 +153,6 @@ extension DirEntry: WASIDir, FdWASIEntry {
             oflags: [], accessMode: [], fdflags: []
         )
         try withThrowing {
-            let (access, modification) = try WASIAbi.Timestamp.platformTimeSpec(
-                atim: atim, mtim: mtim, fstFlags: fstFlags
-            )
             try fd.setTimes(access: access, modification: modification)
         } defer: {
             try fd.close()
@@ -175,6 +183,19 @@ extension DirEntry: WASIDir, FdWASIEntry {
         )
         try result.withFields { destDir, destBasename in
             try destDir.createSymlink(original: sourcePath, link: destBasename)
+        }
+    }
+
+    func link(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String) throws {
+        guard let newDir = newDir as? Self else {
+            throw WASIAbi.Errno.EBADF
+        }
+        let sourceResult = try SandboxPrimitives.openParent(start: fd, path: sourcePath)
+        let destResult = try SandboxPrimitives.openParent(start: newDir.fd, path: destPath)
+        try sourceResult.withFields { sourceDir, sourceBasename in
+            try destResult.withFields { destDir, destBasename in
+                try sourceDir.createHardLink(at: sourceBasename, to: destDir, at: destBasename)
+            }
         }
     }
 

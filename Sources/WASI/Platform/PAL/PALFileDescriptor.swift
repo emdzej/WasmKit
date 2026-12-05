@@ -540,6 +540,67 @@ struct FileDescriptor: Sendable, Hashable {
         #endif
     }
 
+    /// Creates a hard link at `newPath` (relative to `newDir`) to `path` (relative to this
+    /// directory descriptor), without following a symlink at `path`; the C equivalent is
+    /// `linkat` with no flags.
+    func createHardLink(at path: String, to newDir: FileDescriptor, at newPath: String) throws {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
+            try valueOrErrno(retryOnInterrupt: false) {
+                path.withCString { oldCStr in
+                    newPath.withCString { newCStr in
+                        linkat(rawValue, oldCStr, newDir.rawValue, newCStr, 0)
+                    }
+                }
+            }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
+    /// Sets the access/modification timestamps of a path relative to this directory
+    /// descriptor; the C equivalent is `utimensat`.
+    func setTimes(
+        at path: String, access: FileTime = .omit, modification: FileTime = .omit,
+        options: AtOptions = []
+    ) throws {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
+            let times = ContiguousArray([_posixTimespec(access), _posixTimespec(modification)])
+            let flags = options.contains(.noFollow) ? AT_SYMLINK_NOFOLLOW : 0
+            _ = try times.withUnsafeBufferPointer { timesPtr in
+                try valueOrErrno(retryOnInterrupt: false) {
+                    path.withCString { utimensat(rawValue, $0, timesPtr.baseAddress!, flags) }
+                }
+            }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
+    /// Makes the file at least `offset + length` bytes long, allocating its blocks where the
+    /// platform can; the C equivalent is `posix_fallocate`. A region already within the file
+    /// leaves it as it is.
+    func allocate(offset: Int64, length: Int64) throws {
+        guard offset >= 0, length > 0 else { throw WASIAbi.Errno.EINVAL }
+        let (end, overflow) = offset.addingReportingOverflow(length)
+        guard !overflow else { throw WASIAbi.Errno.EFBIG }
+        #if os(Linux) || os(Android)
+            let result = posix_fallocate(rawValue, off_t(offset), off_t(length))
+            // posix_fallocate returns the error number directly instead of setting errno.
+            guard result == 0 else { throw _wasiError(fromErrno: result) }
+        #elseif canImport(Darwin) || os(WASI)
+            // Darwin has no posix_fallocate, so the file is grown, which leaves the new region
+            // a hole the file system fills in as it is written.
+            var statBuffer = stat()
+            try valueOrErrno(retryOnInterrupt: false) { fstat(rawValue, &statBuffer) }
+            guard (statBuffer.st_mode & S_IFMT) == S_IFREG else { throw WASIAbi.Errno.EBADF }
+            if Int64(statBuffer.st_size) < end {
+                try valueOrErrno { ftruncate(rawValue, off_t(end)) }
+            }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
     /// Renames `path` (relative to this descriptor) to `newPath` relative
     /// to `newDir`; the C equivalent is `renameat`.
     func rename(at path: String, to newDir: FileDescriptor, at newPath: String) throws {

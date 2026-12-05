@@ -14,7 +14,7 @@ protocol FdWASIFile: WASIFile, FdWASIEntry {
 
 extension FdWASIFile {
     func fdStat() throws -> WASIAbi.FdStat {
-        var fsRightsBase: WASIAbi.Rights = []
+        var fsRightsBase: WASIAbi.Rights = .FILE_BASE_RIGHTS
         if accessMode.contains(.read) {
             fsRightsBase.insert(.FD_READ)
         }
@@ -81,6 +81,13 @@ extension FdWASIFile {
 struct RegularFileEntry: FdWASIFile {
     let fd: FileDescriptor
     let accessMode: FileAccessMode
+}
+
+extension RegularFileEntry {
+    /// Makes the file at least `offset + length` bytes long.
+    func allocate(offset: WASIAbi.FileSize, length: WASIAbi.FileSize) throws {
+        try fd.allocate(offset: try WASIAbi.hostOffset(offset), length: try WASIAbi.hostOffset(length))
+    }
 }
 
 extension FdWASIFile {
