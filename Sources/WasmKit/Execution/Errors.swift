@@ -198,9 +198,6 @@ extension TrapReason.Message {
     static func mmapFailed(reserveBytes: Int) -> Self {
         Self("failed to reserve \(reserveBytes) bytes of virtual address space for shared memory")
     }
-    static var sharedMemoryWithCustomPageSize: Self {
-        Self("a shared memory with a page size other than 64 KiB is not supported")
-    }
     static var sharedMemoryRequiresMprotect: Self {
         Self("shared memory requires mprotect-based bounds checking, which is unavailable in this configuration")
     }

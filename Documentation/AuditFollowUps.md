@@ -50,9 +50,11 @@ wabt 1.0.42.
   limits flag it uses be malformed. A memory's page size is `Limits.pageSizeLog2`, 16 unless the
   memory has 1-byte pages. Such a memory is never backed by `MprotectLinearMemory`, which commits
   whole host pages, but allocated whole, so its bounds stay exact. A shared memory of 1-byte pages
-  is refused (`sharedMemoryWithCustomPageSize`): its accesses are bounded by guard pages, which
-  cannot end in the middle of a host page. `WasmFeatureSet.Feature` has a new case, which breaks
-  an exhaustive `switch` over it.
+  may end inside a host page, where no guard page bounds it, so its `Ms` is its exact size; as
+  another thread may grow it, an access that fails the software check looks the memory up by its
+  base (`SharedMemoryStorage.isInBoundsAfterGrowth`) and checks against its current size before
+  it traps. Growth commits whole host pages, whose bytes past the end no access reaches.
+  `WasmFeatureSet.Feature` has a new case, which breaks an exhaustive `switch` over it.
 - **Compact import section:** the binary parser flattens a group of imports into the
   `Import`s it stands for, so nothing after it knows of groups. It is not behind a feature flag:
   an empty import name followed by `0x7F` or `0x7E` was a malformed import kind before, and no

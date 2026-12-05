@@ -5,17 +5,31 @@
     import Synchronization
     import WasmParser
 
+    #if os(macOS)
+        import Darwin
+    #elseif canImport(Musl)
+        import Musl
+    #elseif canImport(Glibc)
+        import Glibc
+    #endif
+
     /// Thread-safe backing store for a shared linear memory.
     ///
     /// Backed by the same guard-page reservation as `MprotectLinearMemory`: it reserves the
     /// full wasm32 range plus an offset guard (`mmap(PROT_NONE)`) and commits pages on `grow`
     /// (`mprotect`). Out-of-bounds accesses fault into the guard region and are converted to a
-    /// trap by the mprotect trap guard, so there is no per-access software size check and thus
-    /// no staleness problem when another thread grows the memory. For this reason shared memory
+    /// trap by the mprotect trap guard, so the software check is against the reservation, and
+    /// does not go stale when another thread grows the memory. For this reason shared memory
     /// is only supported under the `.mprotect` bounds-checking mode (wasm32, 64-bit host).
     ///
     /// The base pointer never moves, so other threads' references stay valid across growth and
     /// the base can be register-pinned.
+    ///
+    /// A memory of 1-byte pages (custom page sizes) may end in the middle of a host page, where
+    /// no guard page can bound it. Its `Ms` is its exact size instead, which goes stale once
+    /// another thread grows it, so an access that fails the software check asks
+    /// ``isInBoundsAfterGrowth(base:address:offset:length:)`` before it traps: that finds the
+    /// memory by its base and checks against its current size.
     ///
     /// Reference-counted, with a lifetime independent of any `Store`: each importing
     /// `MemoryEntity` holds a strong reference (its `.shared` storage case), and the
@@ -35,6 +49,30 @@
 
         /// The maximum allowed byte count (maxPages * pageSize).
         let maxByteCount: Int
+
+        /// The bytes of one WebAssembly page: 64 KiB, or 1 for a memory of custom page size.
+        let pageSize: Int
+
+        /// Whether `Ms` is the exact size, as the memory may end inside a host page.
+        var isExactlyBounded: Bool { pageSize != MemoryEntity.defaultPageSize }
+
+        /// The `Ms` bound of the software check: the exact size, or the reservation.
+        var boundsCheckLimit: Int {
+            isExactlyBounded ? currentByteCount.load(ordering: .acquiring) : reservationSize
+        }
+
+        /// The exactly bounded memories alive, by base address.
+        private static let exactlyBounded = Mutex<[UInt: Unmanaged<SharedMemoryStorage>]>([:])
+
+        /// Whether an access to the memory at `base` that failed the software check against a
+        /// stale `Ms` is in bounds of an exactly bounded memory another thread grew since.
+        static func isInBoundsAfterGrowth(base: UnsafeMutableRawPointer, address: UInt64, offset: UInt64, length: UInt64) -> Bool {
+            let byteCount: Int? = exactlyBounded.withLock { storages in
+                storages[UInt(bitPattern: base)].map { $0.takeUnretainedValue().currentByteCount.load(ordering: .acquiring) }
+            }
+            guard let byteCount else { return false }
+            return Execution.isInBounds(address: address, offset: offset, length: length, ms: UInt(bitPattern: byteCount))
+        }
 
         /// Reserved virtual size: the wasm32 range plus the offset guard region. Used as the
         /// `Ms` bound so the software check never rejects a valid (possibly just-grown) address;
@@ -67,6 +105,7 @@
             initialBytes: Int,
             maxBytes: Int,
             isMemory64: Bool,
+            pageSize: Int = MemoryEntity.defaultPageSize,
             engineConfiguration: EngineConfiguration
         ) throws(Trap) {
             guard Self.isSupported(engineConfiguration: engineConfiguration, isMemory64: isMemory64) else {
@@ -85,6 +124,10 @@
                 self.maxByteCount = maxBytes
                 self.currentByteCount = Atomic(initialBytes)
                 self.growLock = Mutex(())
+                self.pageSize = pageSize
+                if isExactlyBounded {
+                    Self.exactlyBounded.withLock { $0[UInt(bitPattern: vm.base)] = Unmanaged.passUnretained(self) }
+                }
             #else
                 throw Trap(.sharedMemoryRequiresMprotect)
             #endif
@@ -93,6 +136,9 @@
         deinit {
             // Runs when the last importer releases its reference; no thread can reach the
             // backing at that point.
+            if isExactlyBounded {
+                Self.exactlyBounded.withLock { _ = $0.removeValue(forKey: UInt(bitPattern: vm.base)) }
+            }
             vm.deallocate()
         }
 
@@ -104,7 +150,7 @@
         /// lands while it is asked, it is asked again about the new target size.
         func grow(by deltaPages: Int, resourceLimiter: any ResourceLimiter) throws -> Int {
             guard deltaPages >= 0 else { return -1 }
-            let (deltaBytes, mulOverflow) = deltaPages.multipliedReportingOverflow(by: MemoryEntity.defaultPageSize)
+            let (deltaBytes, mulOverflow) = deltaPages.multipliedReportingOverflow(by: pageSize)
             guard !mulOverflow else { return -1 }
 
             while true {
@@ -118,12 +164,16 @@
                     // The limiter allowed a size based on `oldBytes`; try again if it changed.
                     guard currentByteCount.load(ordering: .acquiring) == oldBytes else { return nil }
                     if deltaBytes > 0 {
-                        guard vm.commit(offset: oldBytes, byteCount: deltaBytes) else { return -1 }
+                        // `mprotect` takes whole host pages; the bytes past the end that this
+                        // commits stay zero, as no access reaches them.
+                        let hostPage = Int(getpagesize())
+                        let start = oldBytes / hostPage * hostPage
+                        guard vm.commit(offset: start, byteCount: newBytes - start) else { return -1 }
                     }
                     // Publish the size only after committing pages, so a concurrent reader that
                     // observes it (acquire) sees pages that are already accessible.
                     currentByteCount.store(newBytes, ordering: .releasing)
-                    return oldBytes / MemoryEntity.defaultPageSize
+                    return oldBytes / pageSize
                 }
                 if let oldPages { return oldPages }
             }

@@ -21,26 +21,25 @@ public final class SharedMemory: @unchecked Sendable {
             guard type.shared, !type.isMemory64 else {
                 throw Trap(.sharedMemoryRequiresMprotect)
             }
-            guard type.pageSizeLog2 == Limits.defaultPageSizeLog2 else {
-                throw Trap(.sharedMemoryWithCustomPageSize)
-            }
             try ModuleValidator.checkMemoryType(type, features: engine.configuration.features)
 
+            let pageSize = 1 << Int(type.pageSizeLog2)
             let maxPages = type.max ?? MemoryEntity.maxPageCount(isMemory64: false)
-            let (initialBytes, initialOverflow) = Int(clamping: type.min).multipliedReportingOverflow(by: MemoryEntity.defaultPageSize)
+            let (initialBytes, initialOverflow) = Int(clamping: type.min).multipliedReportingOverflow(by: pageSize)
             guard !initialOverflow else {
                 throw Trap(.initialMemorySizeExceedsLimit(byteSize: Int.max))
             }
             guard try resourceLimiter.limitMemoryGrowth(to: initialBytes) else {
                 throw Trap(.initialMemorySizeExceedsLimit(byteSize: initialBytes))
             }
-            let (maxBytes, overflow) = Int(clamping: maxPages).multipliedReportingOverflow(by: MemoryEntity.defaultPageSize)
+            let (maxBytes, overflow) = Int(clamping: maxPages).multipliedReportingOverflow(by: pageSize)
             self.type = type
             self.resourceLimiter = resourceLimiter
             self.storage = try SharedMemoryStorage(
                 initialBytes: initialBytes,
-                maxBytes: overflow ? (Int.max / MemoryEntity.defaultPageSize) * MemoryEntity.defaultPageSize : maxBytes,
+                maxBytes: overflow ? (Int.max / pageSize) * pageSize : maxBytes,
                 isMemory64: false,
+                pageSize: pageSize,
                 engineConfiguration: engine.configuration
             )
         }

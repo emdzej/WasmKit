@@ -90,6 +90,18 @@ extension Execution {
         return _fastPath(remaining <= ms) && _fastPath(address >= offset) && _fastPath(remaining >= length)
     }
 
+    /// Whether an access `isInBounds` rejected is in bounds after all, of a shared memory of
+    /// 1-byte pages that another thread grew since `ms` was read: see `SharedMemoryStorage`.
+    @inline(never)
+    func isInBoundsAfterGrowth(md: Md, address: UInt64, offset: UInt64, length: UInt64) -> Bool {
+        #if (os(macOS) || os(Linux)) && !$Embedded
+            guard let md else { return false }
+            return SharedMemoryStorage.isInBoundsAfterGrowth(base: md, address: address, offset: offset, length: length)
+        #else
+            return false
+        #endif
+    }
+
     /// The byte offset from `md` to use for an access already checked by ``isInBounds``.
     ///
     /// Valid only after the check: `address <= ms`, which is the byte size of a live
@@ -110,7 +122,9 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let i = sp[loadOperand.pointer].asAddressOffset()
         let address = Execution.memoryAddress(offset: loadOperand.offset, index: i)
-        if _slowPath(!Execution.isInBounds(address: address, offset: loadOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: loadOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: loadOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -126,7 +140,9 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let i = sp[storeOperand.pointer].asAddressOffset()
         let address = Execution.memoryAddress(offset: storeOperand.offset, index: i)
-        if _slowPath(!Execution.isInBounds(address: address, offset: storeOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: storeOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: storeOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let toStore = castFromValue(value)
@@ -145,7 +161,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: sp[loadOperand.pointer].asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -161,7 +177,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: sp[loadOperand.pointer].asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -182,7 +198,7 @@ extension Execution {
         let pointer = sp[loadOperand.pointer]
         sp[loadOperand.copyDest] = pointer
         let address = Execution.memoryAddress(offset: offset, index: pointer.asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -198,7 +214,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: ireg)
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -214,7 +230,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: ireg)
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let loaded = md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: T.self)
@@ -230,7 +246,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(storeOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: sp[storeOperand.pointer].asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let toStore = castFromValue(UntypedValue(storage: ireg))
@@ -247,7 +263,7 @@ extension Execution {
         let length = UInt64(T.bitWidth) / 8
         let offset = UInt64(storeOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: ireg)
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: length, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) {
             return .outOfBounds
         }
         let toStore = castFromValue(value)
@@ -261,7 +277,7 @@ extension Execution {
     ) -> MemoryAccessTrap? {
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: sp[loadOperand.pointer].asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: 8) {
             return .outOfBounds
         }
         freg = Double(bitPattern: md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: UInt64.self))
@@ -274,7 +290,7 @@ extension Execution {
     ) -> MemoryAccessTrap? {
         let offset = UInt64(loadOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: ireg)
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: 8) {
             return .outOfBounds
         }
         freg = Double(bitPattern: md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: Execution.checkedByteOffset(address), as: UInt64.self))
@@ -287,7 +303,7 @@ extension Execution {
     ) -> MemoryAccessTrap? {
         let offset = UInt64(storeOperand.offset)
         let address = Execution.memoryAddress(offset: offset, index: sp[storeOperand.pointer].asAddressOffset())
-        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: offset, length: 8, ms: ms)), !isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: 8) {
             return .outOfBounds
         }
         md.unsafelyUnwrapped.storeBytes(of: freg.bitPattern.littleEndian, toByteOffset: Execution.checkedByteOffset(address), as: UInt64.self)
@@ -432,7 +448,9 @@ extension Execution {
         if _slowPath(address % length != 0) {
             return .unalignedAtomic
         }
-        if _slowPath(!Execution.isInBounds(address: address, offset: loadOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: loadOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: loadOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let rawPtr = md.unsafelyUnwrapped.advanced(by: Execution.checkedByteOffset(address))
@@ -463,7 +481,9 @@ extension Execution {
         if _slowPath(address % length != 0) {
             return .unalignedAtomic
         }
-        if _slowPath(!Execution.isInBounds(address: address, offset: storeOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: storeOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: storeOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let toStore = castFromValue(value)
@@ -498,7 +518,9 @@ extension Execution {
         if _slowPath(address % length != 0) {
             return .unalignedAtomic
         }
-        if _slowPath(!Execution.isInBounds(address: address, offset: rmwOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: rmwOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: rmwOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let rawPtr = md.unsafelyUnwrapped.advanced(by: Execution.checkedByteOffset(address))
@@ -526,7 +548,9 @@ extension Execution {
         if _slowPath(address % length != 0) {
             return .unalignedAtomic
         }
-        if _slowPath(!Execution.isInBounds(address: address, offset: cmpxchgOperand.offset, length: length, ms: ms)) {
+        if _slowPath(!Execution.isInBounds(address: address, offset: cmpxchgOperand.offset, length: length, ms: ms)),
+            !isInBoundsAfterGrowth(md: md, address: address, offset: cmpxchgOperand.offset, length: length)
+        {
             return .outOfBounds
         }
         let rawPtr = md.unsafelyUnwrapped.advanced(by: Execution.checkedByteOffset(address))
@@ -572,7 +596,7 @@ extension Execution {
         if address % 4 != 0 {
             try throwUnalignedAtomicAccess()
         }
-        if _fastPath(Execution.isInBounds(address: address, offset: waitOperand.offset, length: 4, ms: ms)) {
+        if _fastPath(Execution.isInBounds(address: address, offset: waitOperand.offset, length: 4, ms: ms)) || isInBoundsAfterGrowth(md: md, address: address, offset: waitOperand.offset, length: 4) {
             // `atomic.wait` is only valid on a shared memory.
             guard let parkingLot = atomicParkingLot(sp: sp, md: md) else {
                 throw Trap(.message(.atomicWaitOnUnsharedMemory))
@@ -627,7 +651,7 @@ extension Execution {
         if address % 8 != 0 {
             try throwUnalignedAtomicAccess()
         }
-        if _fastPath(Execution.isInBounds(address: address, offset: waitOperand.offset, length: 8, ms: ms)) {
+        if _fastPath(Execution.isInBounds(address: address, offset: waitOperand.offset, length: 8, ms: ms)) || isInBoundsAfterGrowth(md: md, address: address, offset: waitOperand.offset, length: 8) {
             // `atomic.wait` is only valid on a shared memory.
             guard let parkingLot = atomicParkingLot(sp: sp, md: md) else {
                 throw Trap(.message(.atomicWaitOnUnsharedMemory))
@@ -683,9 +707,10 @@ extension Execution {
             try throwUnalignedAtomicAccess()
         }
         // Notify reads no memory, so no guard page catches an address past the committed size,
-        // which `ms` can exceed for a memory reserved up front: check the size itself.
+        // which `ms` can exceed for a memory reserved up front, or fall short of for one another
+        // thread grew: check the size itself.
         let byteCount = currentMemoryByteCount(sp: sp, md: md).map { Ms($0) } ?? ms
-        if _fastPath(Execution.isInBounds(address: address, offset: notifyOperand.offset, length: 4, ms: min(ms, byteCount))) {
+        if _fastPath(Execution.isInBounds(address: address, offset: notifyOperand.offset, length: 4, ms: byteCount)) {
             // A non-shared memory can have no waiters, so nothing is woken.
             guard let parkingLot = atomicParkingLot(sp: sp, md: md) else {
                 sp[notifyOperand.result] = .i32(0)

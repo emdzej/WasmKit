@@ -668,11 +668,11 @@ struct MemoryEntity: ~Copyable {
             engineConfiguration: EngineConfiguration
         ) throws(Trap) {
             if isShared {
-                // A shared memory's accesses are bounded by guard pages, at the granularity of
-                // the host's pages, so they cannot bound one of a size in bytes.
-                guard hasDefaultPageSize else { throw Trap(.sharedMemoryWithCustomPageSize) }
                 #if (os(macOS) || os(Linux)) && !$Embedded
-                    self = .shared(try SharedMemoryStorage(initialBytes: initialBytes, maxBytes: maxBytes, isMemory64: isMemory64, engineConfiguration: engineConfiguration))
+                    self = .shared(
+                        try SharedMemoryStorage(
+                            initialBytes: initialBytes, maxBytes: maxBytes, isMemory64: isMemory64,
+                            pageSize: hasDefaultPageSize ? MemoryEntity.defaultPageSize : 1, engineConfiguration: engineConfiguration))
                     return
                 #else
                     throw Trap(.sharedMemoryRequiresMprotect)
@@ -760,7 +760,8 @@ struct MemoryEntity: ~Copyable {
 
         /// The `Ms` bound for the fast-path software check. Equal to `byteCount` for
         /// inline memories, but the (constant) guard-page reservation for shared memory,
-        /// whose real bound is enforced by the guard pages via the trap guard.
+        /// whose real bound is enforced by the guard pages via the trap guard, unless it has
+        /// 1-byte pages: see `SharedMemoryStorage`.
         var boundsCheckLimit: Int {
             switch self {
             #if (os(macOS) || os(Linux)) && !$Embedded
@@ -771,7 +772,7 @@ struct MemoryEntity: ~Copyable {
                 return buffer.byteCount
             #if (os(macOS) || os(Linux)) && !$Embedded
                 case .shared(let shared):
-                    return shared.reservationSize
+                    return shared.boundsCheckLimit
             #endif
             }
         }

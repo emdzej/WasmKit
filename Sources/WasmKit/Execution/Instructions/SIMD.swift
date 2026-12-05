@@ -177,10 +177,11 @@ extension Execution {
     /// is out of bounds, or when the sum overflows: a 64-bit memory's index is arbitrary, and
     /// the wrapped sum could pass the bounds check at a low address.
     @inline(__always)
-    private func simdAddress(_ pointer: UntypedValue, offset: UInt64, length: UInt64, ms: Ms) throws -> Int {
+    private func simdAddress(_ pointer: UntypedValue, offset: UInt64, length: UInt64, md: Md, ms: Ms) throws -> Int {
         let (address, overflow) = pointer.asAddressOffset().addingReportingOverflow(offset)
         let (end, endOverflow) = address.addingReportingOverflow(length)
         if _fastPath(!overflow && !endOverflow && end <= UInt64(ms)) { return Int(address) }
+        if !overflow, !endOverflow, isInBoundsAfterGrowth(md: md, address: address, offset: offset, length: length) { return Int(address) }
         try throwOutOfBoundsMemoryAccess()
     }
 
@@ -188,7 +189,7 @@ extension Execution {
     func simdLoad<T: FixedWidthInteger>(
         sp: Sp, md: Md, ms: Ms, _ immediate: Instruction.LoadOperand, _: T.Type, _ body: (T) -> V128Storage
     ) throws {
-        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<T>.size), ms: ms)
+        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<T>.size), md: md, ms: ms)
         let value = T(littleEndian: md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: address, as: T.self))
         sp.storeV128(body(value), at: immediate.result)
     }
@@ -196,7 +197,7 @@ extension Execution {
     /// `v128.load`.
     @inline(__always)
     func simdLoad(sp: Sp, md: Md, ms: Ms, _ immediate: Instruction.LoadOperand) throws {
-        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: 16, ms: ms)
+        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: 16, md: md, ms: ms)
         let memory = md.unsafelyUnwrapped
         let lo = UInt64(littleEndian: memory.loadUnaligned(fromByteOffset: address, as: UInt64.self))
         let hi = UInt64(littleEndian: memory.loadUnaligned(fromByteOffset: address + 8, as: UInt64.self))
@@ -206,7 +207,7 @@ extension Execution {
     /// `v128.store`.
     @inline(__always)
     func simdStore(sp: Sp, md: Md, ms: Ms, _ immediate: Instruction.StoreOperand) throws {
-        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: 16, ms: ms)
+        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: 16, md: md, ms: ms)
         let value = sp.loadV128(at: immediate.value)
         let memory = md.unsafelyUnwrapped
         memory.storeBytes(of: value.lo.littleEndian, toByteOffset: address, as: UInt64.self)
@@ -217,7 +218,7 @@ extension Execution {
     func simdLoadLane<L: V128Lane & FixedWidthInteger>(
         sp: Sp, md: Md, ms: Ms, _ immediate: Instruction.SimdLoadLaneOperand, _: L.Type
     ) throws {
-        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<L>.size), ms: ms)
+        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<L>.size), md: md, ms: ms)
         var lanes = sp.loadV128(at: immediate.vector).lanes(L.self)
         lanes[Int(immediate.lane)] = L(littleEndian: md.unsafelyUnwrapped.loadUnaligned(fromByteOffset: address, as: L.self))
         sp.storeV128(V128Storage(lanes), at: immediate.result)
@@ -227,7 +228,7 @@ extension Execution {
     func simdStoreLane<L: V128Lane & FixedWidthInteger>(
         sp: Sp, md: Md, ms: Ms, _ immediate: Instruction.SimdStoreLaneOperand, _: L.Type
     ) throws {
-        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<L>.size), ms: ms)
+        let address = try simdAddress(sp[immediate.pointer], offset: immediate.offset, length: UInt64(MemoryLayout<L>.size), md: md, ms: ms)
         let lane = sp.loadV128(at: immediate.vector).lanes(L.self)[Int(immediate.lane)]
         md.unsafelyUnwrapped.storeBytes(of: lane.littleEndian, toByteOffset: address, as: L.self)
     }
