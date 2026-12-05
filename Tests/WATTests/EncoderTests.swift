@@ -622,6 +622,27 @@ struct EncoderTests {
         #expect(Array(bytes.suffix(expected.count)) == expected)
     }
 
+    /// A `(@custom "name" ...)` naming what the module does not have fails with the reference
+    /// interpreter's message, on each of `name.wast`'s `assert_invalid_custom`s.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: Spectest.path("proposals/extended-name-section/custom/name.wast").path)))
+    func nameSectionIndicesAreChecked() throws {
+        let wast = Spectest.path("proposals/extended-name-section/custom/name.wast")
+        var script = try parseWAST(try String(contentsOf: wast, encoding: .utf8), features: Spectest.deriveFeatureSet(wast: wast))
+        var checked = 0
+        while let (result, location) = script.nextDirectiveResult() {
+            guard case .assertInvalid(let module, let message) = try result.get(), case .text(var wat) = module.source else { continue }
+            let line = location.computeLineAndColumn().line
+            do {
+                _ = try wat.encode()
+                Issue.record("name.wast:\(line): encodes, but should fail with \(message)")
+            } catch {
+                #expect(error.message == message, "name.wast:\(line)")
+            }
+            checked += 1
+        }
+        #expect(checked == 27)
+    }
+
     @Test
     func encodeFieldNameAnnotation() throws {
         let features = WasmFeatureSet.default.union([.gc, .functionReferences])

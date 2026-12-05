@@ -5,6 +5,8 @@
 /// format is where one is written by hand, so a mistake in it is reported there.
 ///
 /// > Note: <https://github.com/WebAssembly/extended-name-section>
+import WasmTypes
+
 enum NameSectionCheck {
     /// The kind of each subsection's payload, by subsection id.
     private enum Payload {
@@ -57,6 +59,84 @@ enum NameSectionCheck {
         }
     }
 
+    /// What a module has for a name section to name.
+    struct Module {
+        /// By function index, imports first: its parameters and locals.
+        var localCounts: [Int]
+        /// By function index: the labels its body opens.
+        var labelCounts: [Int]
+        var types: [CompositeType]
+        var tableCount: Int
+        var memoryCount: Int
+        var globalCount: Int
+        var elemCount: Int
+        var dataCount: Int
+        /// By tag index, imports first: the parameters of its type.
+        var tagParameterCounts: [Int]
+    }
+
+    /// Checks that a name section, which `check` has found well-formed, names only what
+    /// `module` has, as the reference interpreter does for `assert_invalid_custom`.
+    static func checkIndices(_ bytes: [UInt8], of module: Module) throws(WatParserError) {
+        func outOfRange(_ kind: String, _ index: UInt32, count: Int) throws(WatParserError) {
+            guard Int(index) < count else { throw error("custom @name: invalid \(kind) index \(index)") }
+        }
+        var section = Reader(bytes: bytes[...], end: "name section")
+        while !section.bytes.isEmpty {
+            let id = try section.byte()
+            var subsection = Reader(bytes: try section.take(Int(try section.u32())), end: "name subsection")
+            switch id {
+            case 0:
+                continue
+            case 1, 4, 5, 6, 7, 8, 9, 11:
+                let (kind, count): (String, Int) =
+                    switch id {
+                    case 1: ("function", module.localCounts.count)
+                    case 4: ("type", module.types.count)
+                    case 5: ("table", module.tableCount)
+                    case 6: ("memory", module.memoryCount)
+                    case 7: ("global", module.globalCount)
+                    case 8: ("elem", module.elemCount)
+                    case 9: ("data", module.dataCount)
+                    default: ("tag", module.tagParameterCounts.count)
+                    }
+                for index in try subsection.nameMapIndices() {
+                    try outOfRange(kind, index, count: count)
+                }
+            default:
+                // An indirect name map: an entity, then its members.
+                for _ in 0..<(try subsection.u32()) {
+                    let outer = try subsection.u32()
+                    let members = try subsection.nameMapIndices()
+                    let memberCount: Int
+                    let member: String
+                    let owner: String
+                    switch id {
+                    case 2, 3:
+                        try outOfRange("function", outer, count: module.localCounts.count)
+                        memberCount = id == 2 ? module.localCounts[Int(outer)] : module.labelCounts[Int(outer)]
+                        (member, owner) = (id == 2 ? "local" : "label", "function")
+                    case 10, 12:
+                        try outOfRange("type", outer, count: module.types.count)
+                        switch (id, module.types[Int(outer)]) {
+                        case (10, .structType(let s)): memberCount = s.fields.count
+                        case (12, .function(let f)): memberCount = f.parameters.count
+                        default: throw error("custom @name: \(id == 10 ? "non-struct" : "non-function") type \(outer)")
+                        }
+                        (member, owner) = (id == 10 ? "field" : "param", "type")
+                    default:
+                        try outOfRange("tag", outer, count: module.tagParameterCounts.count)
+                        memberCount = module.tagParameterCounts[Int(outer)]
+                        (member, owner) = ("param", "tag")
+                    }
+                    for index in members where Int(index) >= memberCount {
+                        throw error("custom @name: invalid \(member) index \(index) for \(owner) \(outer)")
+                    }
+                }
+            }
+        }
+    }
+
     private static func error(_ message: String) -> WatParserError {
         WatParserError(message, location: nil)
     }
@@ -99,6 +179,16 @@ enum NameSectionCheck {
                 throw NameSectionCheck.error("malformed UTF-8 encoding")
             }
             return name
+        }
+
+        /// The indices of a name map.
+        mutating func nameMapIndices() throws(WatParserError) -> [UInt32] {
+            var indices: [UInt32] = []
+            for _ in 0..<(try u32()) {
+                indices.append(try u32())
+                _ = try name()
+            }
+            return indices
         }
 
         /// Indices increase, so none is named twice.

@@ -758,6 +758,8 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
     var tagSection: [UInt32] = []
     var hasDataSegmentInstruction = false
     var functionLabelNames: [[(Int, String)]] = []
+    var functionLabelCounts: [Int] = []
+    var functionLocalCounts: [Int] = []
     // Branch hints by function index, which counts the imported functions first.
     var branchHintsByFunction: [(function: Int, hints: [(offset: Int, hint: UInt8)])] = []
     let importedFunctionCount = module.functionsMap.count(where: { decl in
@@ -801,6 +803,8 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
                 let parseResult = try function.parse(visitor: &exprEncoder, wat: &module, features: module.features)
                 functionSection.append(UInt32(parseResult.typeIndex))
                 functionLabelNames.append(parseResult.labelNames)
+                functionLabelCounts.append(parseResult.labelCount)
+                functionLocalCounts.append(module.types[parseResult.typeIndex].type.signature.parameters.count + locals.count)
                 if !parseResult.branchHints.isEmpty {
                     branchHintsByFunction.append((importedFunctionCount + functionSection.count - 1, parseResult.branchHints))
                 }
@@ -813,6 +817,34 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
     }
 
     try resolveTagTypes(upTo: functions.count)
+
+    // A `(@custom "name" ...)` may only name what the module has.
+    if let nameSection = module.customSections.last(where: { $0.name == "name" }) {
+        let types = module.types
+        func parameterCount(_ typeIndex: Int) -> Int {
+            typeIndex < types.count ? types[typeIndex].type.signature.parameters.count : 0
+        }
+        var importedFunctionTypes: [Int] = []
+        var importedTagTypes: [Int] = []
+        for i in module.imports {
+            switch i.descriptor {
+            case .function(let typeIndex): importedFunctionTypes.append(Int(typeIndex))
+            case .tag(let typeIndex): importedTagTypes.append(Int(typeIndex))
+            default: break
+            }
+        }
+        let shape = NameSectionCheck.Module(
+            localCounts: importedFunctionTypes.map(parameterCount) + functionLocalCounts,
+            labelCounts: importedFunctionTypes.map { _ in 0 } + functionLabelCounts,
+            types: (0..<types.count).map { types[$0].declared?.body ?? .function(types[$0].type.signature) },
+            tableCount: module.tablesMap.count,
+            memoryCount: module.memories.count,
+            globalCount: module.globals.count,
+            elemCount: module.elementsMap.count,
+            dataCount: module.data.count,
+            tagParameterCounts: (importedTagTypes + tagSection.map(Int.init)).map(parameterCount))
+        try NameSectionCheck.checkIndices(nameSection.content, of: shape)
+    }
 
     let cs = module.customSections
     for section in cs where section.placement == .before(.first) {

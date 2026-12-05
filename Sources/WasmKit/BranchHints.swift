@@ -21,8 +21,14 @@ enum BranchHints {
     static func validate(section: ArraySlice<UInt8>, importedFunctionCount: Int, codes: [Code]) throws(WasmKitError) {
         var reader = Reader(bytes: section)
         let functionCount = try reader.readU32()
+        var lastFunctionIndex: Int?
         for _ in 0..<functionCount {
             let functionIndex = Int(try reader.readU32())
+            // Functions come in increasing order, each once, and so do the hints of one.
+            guard lastFunctionIndex.map({ functionIndex > $0 }) ?? true else {
+                throw WasmKitError("@metadata.code.branch_hint: function \(functionIndex) out of order")
+            }
+            lastFunctionIndex = functionIndex
             guard functionIndex >= importedFunctionCount, functionIndex - importedFunctionCount < codes.count else {
                 throw WasmKitError("@metadata.code.branch_hint: function \(functionIndex) is not defined by the module")
             }
@@ -36,6 +42,9 @@ enum BranchHints {
                 }
                 guard try reader.readByte() <= 1 else {
                     throw WasmKitError("@metadata.code.branch_hint: unknown hint")
+                }
+                guard offsets.last.map({ offset > $0 }) ?? true else {
+                    throw WasmKitError("@metadata.code.branch_hint: offset \(offset) of function \(functionIndex) out of order")
                 }
                 offsets.append(offset)
             }

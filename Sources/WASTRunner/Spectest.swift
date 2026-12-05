@@ -33,14 +33,7 @@ package enum UnsupportedSpectests {
 
     /// Directives to skip in the other files, by the line they start on. Skipping a module also
     /// skips the directives that use it.
-    package static let directives: [String: [Int: String]] = [
-        // A name section's indices are not checked against the module: an engine ignores a
-        // name section, and the text format only checks that one it is given decodes.
-        "proposals/extended-name-section/custom/name.wast": Dictionary(
-            uniqueKeysWithValues: [333, 356, 360, 369, 373, 381, 387, 391, 395, 400, 405, 409, 418, 422, 431, 436, 445, 454, 462, 468, 474, 480, 485, 491, 496, 506, 512].map { ($0, nameIndices) }
-        ),
-    ]
-    private static let nameIndices = "the indices of a name section are not checked against the module"
+    package static let directives: [String: [Int: String]] = [:]
 
     /// Every file that `files` or `directives` names.
     package static var affectedFiles: [String] { files + directives.keys }

@@ -49,6 +49,8 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
     /// if there is one and else the `$id` without its `$`.
     private(set) var collectedLabelNames: [(Int, String)] = []
     private var nextLabelIndex: Int = 0
+    /// How many labels the expression has opened, which the name section numbers.
+    var labelCount: Int { nextLabelIndex }
 
     /// Where the `@metadata.code.branch_hint` annotations took effect, in the order the visitor
     /// saw their instructions: the visitor's offset when it reached the instruction, and the hint.

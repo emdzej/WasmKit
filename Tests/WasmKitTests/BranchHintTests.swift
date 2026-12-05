@@ -67,4 +67,46 @@ struct BranchHintTests {
         let bytes = try Self.moduleWith(hint: section, in: plain)
         #expect(throws: (any Error).self) { try parseWasm(bytes: bytes) }
     }
+
+    /// The section's name, then `functions`: each a function index and its hints, by offset.
+    static func section(_ functions: [(index: UInt8, offsets: [UInt8])]) -> [UInt8] {
+        var bytes = [UInt8(Array(BranchHints.sectionName.utf8).count)] + Array(BranchHints.sectionName.utf8)
+        bytes.append(UInt8(functions.count))
+        for function in functions {
+            bytes += [function.index, UInt8(function.offsets.count)]
+            for offset in function.offsets { bytes += [offset, 0x01, 0x01] }
+        }
+        return bytes
+    }
+
+    /// Two functions, each with an `if` at offset 3 of its body and a `br_if` at offset 8.
+    static let twoFunctions = "(module (func (param i32) local.get 0 if end local.get 0 br_if 0) (func (param i32) local.get 0 if end local.get 0 br_if 0))"
+
+    @Test
+    func orderedHintsAreValid() throws {
+        let plain = try wat2wasm(Self.twoFunctions)
+        _ = try parseWasm(bytes: Self.moduleWith(hint: Self.section([(0, [3, 8]), (1, [3, 8])]), in: plain))
+    }
+
+    /// Functions come in increasing order, each once, and so do the hints of one.
+    @Test(arguments: [
+        ("functions out of order", BranchHintTests.section([(1, [3]), (0, [3])])),
+        ("a function twice", BranchHintTests.section([(0, [3]), (0, [8])])),
+        ("offsets out of order", BranchHintTests.section([(0, [8, 3])])),
+        ("an offset twice", BranchHintTests.section([(0, [3, 3])])),
+    ])
+    func hintsOutOfOrderAreRejected(reason: String, section: [UInt8]) throws {
+        let bytes = try Self.moduleWith(hint: section, in: try wat2wasm(Self.twoFunctions))
+        #expect(throws: (any Error).self, "\(reason)") { try parseWasm(bytes: bytes) }
+    }
+
+    @Test
+    func hintsAfterTheCodeSectionOrTwiceAreRejected() throws {
+        let plain = try wat2wasm(Self.twoFunctions)
+        let section = Self.section([(0, [3])])
+        let after = plain + [0x00, UInt8(section.count)] + section
+        #expect(throws: (any Error).self) { try parseWasm(bytes: after) }
+        let twice = try Self.moduleWith(hint: section + [0x00, UInt8(section.count)] + section, in: plain)
+        #expect(throws: (any Error).self) { try parseWasm(bytes: twice) }
+    }
 }

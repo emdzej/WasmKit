@@ -33,11 +33,21 @@ func parseModule<Source: ByteStreamSource>(parser: consuming WasmParser.Parser<S
     var exports: [Export] = []
     var customSections: [CustomSection] = []
     var dataCount: UInt32?
+    var sawCodeSection = false
 
     while let payload = try WasmKitError.wrap({ () throws(WasmParserError) in try parser.parseNext() }) {
         switch payload {
         case .header: break
         case .customSection(let customSection):
+            if customSection.name == BranchHints.sectionName {
+                // Hints describe the code section, which follows them.
+                guard !sawCodeSection else {
+                    throw WasmKitError("@metadata.code.branch_hint: the section must come before the code section")
+                }
+                guard !customSections.contains(where: { $0.name == BranchHints.sectionName }) else {
+                    throw WasmKitError("@metadata.code.branch_hint: the section appears more than once")
+                }
+            }
             customSections.append(customSection)
         case .typeSection(let typeSection):
             types = TypeSection(typeSection)
@@ -61,6 +71,7 @@ func parseModule<Source: ByteStreamSource>(parser: consuming WasmParser.Parser<S
             elements = elementSection
         case .codeSection(let codeSection):
             codes = codeSection
+            sawCodeSection = true
         case .dataSection(let dataSection):
             data = dataSection
         case .dataCount(let count):

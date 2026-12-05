@@ -42,9 +42,9 @@ wabt 1.0.42.
   `metadata.code.branch_hint` section before the code section, with offsets from the start of the
   function body (its locals), as wasm-tools writes it. A module's section is checked when it is
   parsed (`Sources/WasmKit/BranchHints.swift`): each hint must be one byte, 0 or 1, on an `if` or
-  `br_if` of a function the module defines. That decodes each function with a hint a second time,
-  before translation does. The interpreter does not use the hints. The order of functions and
-  offsets in the section is not checked, nor that the section comes before the code section.
+  `br_if` of a function the module defines, functions and their hints in increasing order, each
+  once, and the section once, before the code section. That decodes each function with a hint a
+  second time, before translation does. The interpreter does not use the hints.
 - **Custom page sizes:** behind `WasmFeatureSet.customPageSizes`, as the core testsuite has the
   limits flag it uses be malformed. A memory's page size is `Limits.pageSizeLog2`, 16 unless the
   memory has 1-byte pages. Such a memory is never backed by `MprotectLinearMemory`, which commits
@@ -60,11 +60,12 @@ wabt 1.0.42.
 - **Extended name section:** the text format takes `@name` on types, fields, functions,
   parameters, locals, labels, tables, memories, globals, tags and segments, and writes them to the
   name section in place of `$id`s, as wasm-tools does. The parameter names of types and tags
-  (subsections 12 and 13) are parsed but not written. A `(@custom "name" ...)` annotation's
-  contents are checked to decode (`Sources/WAT/NameSectionCheck.swift`), but its indices are not
-  checked against the module: `UnsupportedSpectests` skips the 27 directives of
-  `extended-name-section/custom/name.wast` that need it. The engine reads only function names,
-  and ignores a name section it cannot decode, as it does any custom section.
+  (subsections 12 and 13) are parsed but not written, as wasm-tools 1.244 does not write them,
+  and `EncoderTests` compares name sections with it. A `(@custom "name" ...)` annotation's
+  contents are checked to decode, and to name only what the module has, as the reference
+  interpreter does for `assert_invalid_custom` (`Sources/WAT/NameSectionCheck.swift`). The engine
+  reads only function names, and ignores a name section it cannot decode, as it does any custom
+  section.
 - **Nesting limits:** components may nest 32 deep (`maxComponentNestingDepth` in
   `ParsedComponentBuilder.swift`), and instantiations 32 deep (`maxInstantiationDepth` in
   `ComponentLoader.swift`), which nesting does not bound: a component can instantiate one defined
