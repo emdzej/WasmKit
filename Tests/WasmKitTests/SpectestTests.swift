@@ -60,8 +60,10 @@ struct SpectestTests {
     static func run(test: TestCase, configuration: EngineConfiguration) throws {
         let skip =
             UnsupportedSpectests.directives.first { test.path.hasSuffix("Vendor/testsuite/\($0.key)") }?.value ?? [:]
-        try SpectestRunner(configuration: configuration)
-            .run(test: test, reporter: NullSpectestProgressReporter(), skip: skip)
+        try onLargeStack {
+            try SpectestRunner(configuration: configuration)
+                .run(test: test, reporter: NullSpectestProgressReporter(), skip: skip)
+        }
     }
 
     #if !os(Android)

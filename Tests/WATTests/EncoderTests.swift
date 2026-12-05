@@ -412,6 +412,10 @@ struct EncoderTests {
             arguments: Spectest.wastFiles(include: [], exclude: Self.excludedFiles)
         )
         func spectest(wastFile: URL) throws {
+            try onLargeStack { try spectestOnThisThread(wastFile: wastFile) }
+        }
+
+        private func spectestOnThisThread(wastFile: URL) throws {
             var stats = CompatibilityTestStats()
             try TestSupport.withTemporaryDirectory { tempDir, shouldRetain in
                 let watModules: [ModuleDirective]
