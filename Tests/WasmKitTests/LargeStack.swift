@@ -9,28 +9,29 @@ import Foundation
 /// sanitizer's larger frames that overflowed the pool's stack. An issue `body` records
 /// is still the test's.
 func onLargeStack<R>(_ body: () throws -> R) throws -> R {
-    let box = LargeStackResult<R>()
-    withoutActuallyEscaping(body) { body in
-        let wrapped = LargeStackBody(run: body)
+    try withoutActuallyEscaping(body) { body in
+        let box = LargeStackBox(body)
         let done = DispatchSemaphore(value: 0)
+        // The thread captures only the box: Foundation's thread may keep its block after it
+        // finishes, and `body` must not outlive this call.
         let thread = Thread {
-            box.result = Result { try wrapped.run() }
+            box.result = Result { try box.body!() }
             done.signal()
         }
         thread.stackSize = 8 << 20
         thread.start()
-        // `body` does not escape: the thread is done with it once it signals.
         done.wait()
+        box.body = nil
+        return try box.result!.get()
     }
-    return try box.result!.get()
 }
 
-/// The result `onLargeStack`'s thread hands back, read once the thread signals.
-private final class LargeStackResult<R>: @unchecked Sendable {
+/// What `onLargeStack`'s thread runs, and what it hands back once it signals.
+private final class LargeStackBox<R>: @unchecked Sendable {
+    var body: (() throws -> R)?
     var result: Result<R, any Error>?
-}
 
-/// The body `onLargeStack`'s thread runs, which the caller waits for.
-private struct LargeStackBody<R>: @unchecked Sendable {
-    let run: () throws -> R
+    init(_ body: @escaping () throws -> R) {
+        self.body = body
+    }
 }
