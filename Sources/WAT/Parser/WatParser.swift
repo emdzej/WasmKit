@@ -83,6 +83,8 @@ struct WatParser {
         let signature: WasmTypes.FunctionType
         /// Names of the parameters. The number of names must match the number of parameters in `type`.
         let parameterNames: [Name?]
+        /// The `(@name "...")` of each parameter, or empty if none has one.
+        var parameterNameAnnotations: [String?] = []
     }
 
     /// A type definition with its names resolved.
@@ -93,12 +95,15 @@ struct WatParser {
         /// Names of the parameters when `body` is a function type, otherwise empty.
         let parameterNames: [Name?]
         var fieldNames: [String: Int] = [:]
+        /// The `(@name "...")` of each field that has one, by field index.
+        var fieldNameAnnotations: [Int: String] = [:]
     }
 
     struct ResolvedComposite {
         let composite: CompositeType
         let parameterNames: [Name?]
         var fieldNames: [String: Int] = [:]
+        var fieldNameAnnotations: [Int: String] = [:]
     }
 
     /// Represents a type use in a function signature.
@@ -115,6 +120,7 @@ struct WatParser {
 
     struct LocalDecl: NamedFieldDecl {
         var id: Name?
+        var nameAnnotation: String? = nil
         var type: UnresolvedType<ValueType>
 
         func resolve(_ typeMap: TypesNameMapping) throws(WatParserError) -> ResolvedLocalDecl {
@@ -171,11 +177,13 @@ struct WatParser {
 
     struct SubTypeDecl: NamedFieldDecl {
         let id: Name?
+        var nameAnnotation: String? = nil
         let sub: UnresolvedType<ResolvedSubType>
     }
 
     struct TableDecl: NamedFieldDecl, ImportableModuleFieldDecl {
         var id: Name?
+        var nameAnnotation: String? = nil
         var exports: [String]
         var type: UnresolvedType<TableType>
         var importNames: ImportNames?
@@ -203,6 +211,7 @@ struct WatParser {
         }
 
         var id: Name?
+        var nameAnnotation: String? = nil
         var mode: Mode
         var type: UnresolvedType<ReferenceType>
         var indices: Indices
@@ -220,6 +229,7 @@ struct WatParser {
 
     struct GlobalDecl: NamedFieldDecl, ImportableModuleFieldDecl {
         var id: Name?
+        var nameAnnotation: String? = nil
         var exports: [String]
         var type: UnresolvedType<GlobalType>
         var kind: GlobalKind
@@ -250,6 +260,7 @@ struct WatParser {
 
     struct MemoryDecl: NamedFieldDecl, ImportableModuleFieldDecl {
         var id: Name?
+        var nameAnnotation: String? = nil
         var exports: [String]
         var type: MemoryType
         var importNames: ImportNames?
@@ -258,6 +269,7 @@ struct WatParser {
 
     struct DataSegmentDecl: NamedFieldDecl {
         var id: Name?
+        var nameAnnotation: String? = nil
         var memory: Parser.IndexOrId?
         enum Offset {
             case source(Lexer)
@@ -302,13 +314,19 @@ struct WatParser {
         switch keyword {
         case "type":
             let id = try parser.takeId()
-            kind = .type([try subTypeDecl(id: id)], isRec: false)
+            let nameAnnotation = try parser.takeBindingNameAnnotation("type")
+            var decl = try subTypeDecl(id: id)
+            decl.nameAnnotation = nameAnnotation
+            kind = .type([decl], isRec: false)
             try parser.expect(.rightParen)
         case "rec":
             var decls: [SubTypeDecl] = []
             while try parser.takeParenBlockStart("type") {
                 let id = try parser.takeId()
-                decls.append(try subTypeDecl(id: id))
+                let nameAnnotation = try parser.takeBindingNameAnnotation("type")
+                var decl = try subTypeDecl(id: id)
+                decl.nameAnnotation = nameAnnotation
+                decls.append(decl)
                 try parser.expect(.rightParen)
             }
             kind = .type(decls, isRec: true)
@@ -323,7 +341,7 @@ struct WatParser {
             try parser.expect(.rightParen)  // closing paren for import
         case "func":
             let id = try parser.takeId()
-            let nameAnnotation = try parser.takeNameAnnotation()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("function")
             let exports = try inlineExports()
             let importNames = try inlineImport()
             let typeUse = try typeUse(mayHaveName: true)
@@ -338,6 +356,7 @@ struct WatParser {
             try parser.skipParenBlock()
         case "table":
             let id = try parser.takeId()
+            let tableNameAnnotation = try parser.takeBindingNameAnnotation("table")
             let exports = try inlineExports()
             let importNames = try inlineImport()
             let type: UnresolvedType<TableType>
@@ -395,8 +414,8 @@ struct WatParser {
             }
             kind = .table(
                 TableDecl(
-                    id: id, exports: exports, type: type, importNames: importNames, inlineElement: inlineElement,
-                    initializer: initializer
+                    id: id, nameAnnotation: tableNameAnnotation, exports: exports, type: type, importNames: importNames,
+                    inlineElement: inlineElement, initializer: initializer
                 ))
             if initializer != nil {
                 try parser.skipParenBlock()
@@ -409,6 +428,7 @@ struct WatParser {
                 return (offset &+ mask) & ~mask
             }
             let id = try parser.takeId()
+            let memoryNameAnnotation = try parser.takeBindingNameAnnotation("memory")
             let exports = try inlineExports()
             let importNames = try inlineImport()
 
@@ -434,10 +454,14 @@ struct WatParser {
             } else {
                 type = try memoryType(isMemory64: isMemory64)
             }
-            kind = .memory(MemoryDecl(id: id, exports: exports, type: type, importNames: importNames, inlineData: data))
+            kind = .memory(
+                MemoryDecl(
+                    id: id, nameAnnotation: memoryNameAnnotation, exports: exports, type: type, importNames: importNames,
+                    inlineData: data))
             try parser.expect(.rightParen)
         case "global":
             let id = try parser.takeId()
+            let globalNameAnnotation = try parser.takeBindingNameAnnotation("global")
             let exports = try inlineExports()
             let importNames = try inlineImport()
             let type = try globalType()
@@ -449,13 +473,13 @@ struct WatParser {
                 globalKind = .definition(expr: parser.lexer)
                 try parser.skipParenBlock()
             }
-            kind = .global(GlobalDecl(id: id, exports: exports, type: type, kind: globalKind))
+            kind = .global(GlobalDecl(id: id, nameAnnotation: globalNameAnnotation, exports: exports, type: type, kind: globalKind))
         case "tag":
             let id = try parser.takeId()
-            let nameAnnotation = try parser.takeNameAnnotation()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("tag")
             let exports = try inlineExports()
             let importNames = try inlineImport()
-            let tagTypeUse = try typeUse(mayHaveName: false)
+            let tagTypeUse = try typeUse(mayHaveName: true)
             let tagKind: TagKind
             if let importNames {
                 tagKind = .imported(importNames)
@@ -498,6 +522,7 @@ struct WatParser {
             try parser.expect(.rightParen)
         case "elem":
             let id = try parser.takeId()
+            let elemNameAnnotation = try parser.takeBindingNameAnnotation("elem")
             var table: Parser.IndexOrId?
             let mode: ElementDecl.Mode
             if try parser.takeKeyword("declare") {
@@ -546,9 +571,12 @@ struct WatParser {
 
             try parser.skipParenBlock()
             kind = .element(
-                ElementDecl(id: id, mode: mode, type: type, indices: indices, isFunctionIndexList: isFunctionIndexList))
+                ElementDecl(
+                    id: id, nameAnnotation: elemNameAnnotation, mode: mode, type: type, indices: indices,
+                    isFunctionIndexList: isFunctionIndexList))
         case "data":
             let id = try parser.takeId()
+            let dataNameAnnotation = try parser.takeBindingNameAnnotation("data")
             let memory = try memoryUse()
             var offset: DataSegmentDecl.Offset?
             if try parser.takeParenBlockStart("offset") {
@@ -569,7 +597,7 @@ struct WatParser {
                 throw WatParserError("data segment with a memory index requires an offset", location: location)
             }
             let data = try dataString()
-            kind = .data(DataSegmentDecl(id: id, memory: memory, offset: offset, data: data))
+            kind = .data(DataSegmentDecl(id: id, nameAnnotation: dataNameAnnotation, memory: memory, offset: offset, data: data))
             try parser.expect(.rightParen)
         default:
             throw WatParserError("unexpected module field \(keyword)", location: location)
@@ -585,10 +613,14 @@ struct WatParser {
     mutating func locals() throws(WatParserError) -> [LocalDecl] {
         var decls: [LocalDecl] = []
         while try parser.takeParenBlockStart("local") {
-            if let id = try parser.takeId() {
+            let id = try parser.takeId()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("local")
+            if id != nil || nameAnnotation != nil {
                 let type = try valueType()
-                try parser.expect(.rightParen)
-                decls.append(LocalDecl(id: id, type: type))
+                guard try parser.take(.rightParen) else {
+                    throw WatParserError("@name annotation: multiple locals declared", location: parser.lexer.location())
+                }
+                decls.append(LocalDecl(id: id, nameAnnotation: nameAnnotation, type: type))
             } else {
                 while try !parser.take(.rightParen) {
                     let type = try valueType()
@@ -631,26 +663,29 @@ struct WatParser {
         let kind: ModuleFieldKind
         if try parser.takeParenBlockStart("func") {
             let id = try takeId()
-            let nameAnnotation = try parser.takeNameAnnotation()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("function")
             kind = .function(
                 FunctionDecl(
                     id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: true),
                     kind: .imported(importNames)))
         } else if try parser.takeParenBlockStart("table") {
             let id = try takeId()
-            kind = .table(TableDecl(id: id, exports: [], type: try tableType(), importNames: importNames))
+            let nameAnnotation = try parser.takeBindingNameAnnotation("table")
+            kind = .table(TableDecl(id: id, nameAnnotation: nameAnnotation, exports: [], type: try tableType(), importNames: importNames))
         } else if try parser.takeParenBlockStart("memory") {
             let id = try takeId()
-            kind = .memory(MemoryDecl(id: id, exports: [], type: try memoryType(), importNames: importNames))
+            let nameAnnotation = try parser.takeBindingNameAnnotation("memory")
+            kind = .memory(MemoryDecl(id: id, nameAnnotation: nameAnnotation, exports: [], type: try memoryType(), importNames: importNames))
         } else if try parser.takeParenBlockStart("global") {
             let id = try takeId()
-            kind = .global(GlobalDecl(id: id, exports: [], type: try globalType(), kind: .imported(importNames)))
+            let nameAnnotation = try parser.takeBindingNameAnnotation("global")
+            kind = .global(GlobalDecl(id: id, nameAnnotation: nameAnnotation, exports: [], type: try globalType(), kind: .imported(importNames)))
         } else if try parser.takeParenBlockStart("tag") {
             let id = try takeId()
-            let nameAnnotation = try parser.takeNameAnnotation()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("tag")
             kind = .tag(
                 TagDecl(
-                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: false),
+                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: true),
                     kind: .imported(importNames)))
         } else {
             throw WatParserError("unexpected token", location: parser.lexer.location())
@@ -839,14 +874,14 @@ struct WatParser {
     mutating func funcType() throws(WatParserError) -> UnresolvedType<FunctionType> {
         try parser.expect(.leftParen)
         try parser.expectKeyword("func")
-        let (params, names) = try params(mayHaveName: true)
+        let (params, names, annotations) = try params(mayHaveName: true)
         let results = try results()
         try parser.expect(.rightParen)
         return UnresolvedType<FunctionType> { (resolveIndex: UnresolvedType<ValueType>.IndexResolver) throws(WatParserError) in
             let params = try params.map { param throws(WatParserError) in try param.resolve(resolveIndex) }
             let results = try results.map { result throws(WatParserError) in try result.resolve(resolveIndex) }
             let signature = WasmTypes.FunctionType(parameters: params, results: results)
-            return FunctionType(signature: signature, parameterNames: names)
+            return FunctionType(signature: signature, parameterNames: names, parameterNameAnnotations: annotations)
         }
     }
 
@@ -856,7 +891,8 @@ struct WatParser {
             let sub = try compositeType().map {
                 ResolvedSubType(
                     isFinal: true, supertypes: [], body: $0.composite,
-                    parameterNames: $0.parameterNames, fieldNames: $0.fieldNames)
+                    parameterNames: $0.parameterNames, fieldNames: $0.fieldNames,
+                    fieldNameAnnotations: $0.fieldNameAnnotations)
             }
             return SubTypeDecl(id: id, sub: sub)
         }
@@ -872,7 +908,8 @@ struct WatParser {
             let supertypes = try supertypeUses.map { use throws(WatParserError) in try UInt32(resolveIndex(use)) }
             return ResolvedSubType(
                 isFinal: isFinal, supertypes: supertypes, body: resolved.composite,
-                parameterNames: resolved.parameterNames, fieldNames: resolved.fieldNames)
+                parameterNames: resolved.parameterNames, fieldNames: resolved.fieldNames,
+                fieldNameAnnotations: resolved.fieldNameAnnotations)
         }
         return SubTypeDecl(id: id, sub: sub)
     }
@@ -885,8 +922,11 @@ struct WatParser {
                 ResolvedComposite(composite: .function($0.signature), parameterNames: $0.parameterNames)
             }
         case "struct":
-            let (type, fieldNames) = try structType()
-            return type.map { ResolvedComposite(composite: $0, parameterNames: [], fieldNames: fieldNames) }
+            let (type, fieldNames, fieldNameAnnotations) = try structType()
+            return type.map {
+                ResolvedComposite(
+                    composite: $0, parameterNames: [], fieldNames: fieldNames, fieldNameAnnotations: fieldNameAnnotations)
+            }
         case "array":
             return try arrayType().map { ResolvedComposite(composite: $0, parameterNames: []) }
         default:
@@ -896,18 +936,29 @@ struct WatParser {
 
     /// structtype ::= '(' 'struct' field* ')'
     /// field ::= '(' 'field' id fieldtype ')' | '(' 'field' fieldtype* ')'
-    mutating func structType() throws(WatParserError) -> (type: UnresolvedType<CompositeType>, fieldNames: [String: Int]) {
+    mutating func structType() throws(WatParserError) -> (
+        type: UnresolvedType<CompositeType>, fieldNames: [String: Int], fieldNameAnnotations: [Int: String]
+    ) {
         try parser.expect(.leftParen)
         try parser.expectKeyword("struct")
         var fields: [UnresolvedType<FieldType>] = []
         var fieldNames: [String: Int] = [:]
+        var fieldNameAnnotations: [Int: String] = [:]
         while try parser.takeParenBlockStart("field") {
-            if let id = try parser.takeId() {
-                guard fieldNames[id.value] == nil else {
-                    throw WatParserError("duplicate field \(id.value)", location: id.location)
+            let id = try parser.takeId()
+            let nameAnnotation = try parser.takeBindingNameAnnotation("field")
+            if id != nil || nameAnnotation != nil {
+                if let id {
+                    guard fieldNames[id.value] == nil else {
+                        throw WatParserError("duplicate field \(id.value)", location: id.location)
+                    }
+                    fieldNames[id.value] = fields.count
                 }
-                fieldNames[id.value] = fields.count
+                fieldNameAnnotations[fields.count] = nameAnnotation
                 fields.append(try fieldType())
+                guard try parser.peek(.rightParen) != nil else {
+                    throw WatParserError("@name annotation: multiple fields declared", location: parser.lexer.location())
+                }
             } else {
                 while try parser.peek(.rightParen) == nil {
                     fields.append(try fieldType())
@@ -920,7 +971,7 @@ struct WatParser {
             let resolved = try fields.map { field throws(WatParserError) in try field.resolve(resolveIndex) }
             return .structType(StructType(fields: resolved))
         }
-        return (type, fieldNames)
+        return (type, fieldNames, fieldNameAnnotations)
     }
 
     /// arraytype ::= '(' 'array' fieldtype ')'
@@ -950,7 +1001,7 @@ struct WatParser {
     }
 
     mutating func optionalFunctionType(mayHaveName: Bool) throws(WatParserError) -> UnresolvedType<FunctionType>? {
-        let (params, names) = try params(mayHaveName: mayHaveName)
+        let (params, names, annotations) = try params(mayHaveName: mayHaveName)
         let results = try results()
         if results.isEmpty, params.isEmpty {
             return nil
@@ -959,12 +1010,12 @@ struct WatParser {
             let params = try params.map { param throws(WatParserError) in try param.resolve(resolveIndex) }
             let results = try results.map { result throws(WatParserError) in try result.resolve(resolveIndex) }
             let signature = WasmTypes.FunctionType(parameters: params, results: results)
-            return FunctionType(signature: signature, parameterNames: names)
+            return FunctionType(signature: signature, parameterNames: names, parameterNameAnnotations: annotations)
         }
     }
 
-    mutating func params(mayHaveName: Bool) throws(WatParserError) -> ([UnresolvedType<ValueType>], [Name?]) {
-        try parser.parseParamList(mayHaveName: mayHaveName) { parser throws(WatParserError) in
+    mutating func params(mayHaveName: Bool) throws(WatParserError) -> ([UnresolvedType<ValueType>], [Name?], [String?]) {
+        try parser.parseParamListWithAnnotations(mayHaveName: mayHaveName) { parser throws(WatParserError) in
             var tempParser = WatParser(parser: parser)
             let type = try tempParser.valueType()
             parser = tempParser.parser

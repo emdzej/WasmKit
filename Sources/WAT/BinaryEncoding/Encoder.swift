@@ -996,11 +996,10 @@ private func encodeNameMapSubsection(
 /// The name map entries for the declarations in `decls` that have a name: the `@name`
 /// annotation if one is given, which takes precedence, or else the `$id` without its `$`.
 private func nameMapEntries<Decl: NamedFieldDecl>(
-    _ decls: some Sequence<Decl>,
-    nameAnnotation: (Decl) -> String? = { _ in nil }
+    _ decls: some Sequence<Decl>
 ) -> [(Int, String)] {
     decls.enumerated().compactMap { i, decl -> (Int, String)? in
-        if let annotation = nameAnnotation(decl) { return (i, annotation) }
+        if let annotation = decl.nameAnnotation { return (i, annotation) }
         guard let name = decl.id else { return nil }
         return (i, String(name.value.dropFirst()))
     }
@@ -1016,7 +1015,7 @@ private func encodeNameSection(
     functionLabelNames: [[(Int, String)]]
 ) throws(WatParserError) {
     let hasModuleName = module.id != nil
-    let functionNames = nameMapEntries(module.functionsMap, nameAnnotation: { $0.nameAnnotation })
+    let functionNames = nameMapEntries(module.functionsMap)
     var localNames: [(Int, [(Int, String)])] = []
     for (funcDefIndex, entry) in functions.enumerated() {
         let (locals, function) = entry
@@ -1027,13 +1026,15 @@ private func encodeNameSection(
         })
         let funcIndex = importFuncCount + funcDefIndex
 
-        // Collect parameter names from the function's type use
+        // Collect parameter names from the function's type use, the `@name` annotation if
+        // there is one and else the `$id` without its `$`.
         var paramNames: [(Int, String)] = []
         if let inline = function.typeUse.inline {
             let resolved = try inline.resolve(module.types)
             for (i, name) in resolved.parameterNames.enumerated() {
-                if let name {
-                    paramNames.append((i, name.value))
+                let annotation = i < resolved.parameterNameAnnotations.count ? resolved.parameterNameAnnotations[i] : nil
+                if let name = annotation ?? name.map({ String($0.value.dropFirst()) }) {
+                    paramNames.append((i, name))
                 }
             }
         }
@@ -1056,8 +1057,8 @@ private func encodeNameSection(
         }
 
         for (i, local) in locals.enumerated() {
-            if let name = local.id {
-                paramNames.append((paramCount + i, name.value))
+            if let name = local.nameAnnotation ?? local.id.map({ String($0.value.dropFirst()) }) {
+                paramNames.append((paramCount + i, name))
             }
         }
 
@@ -1079,10 +1080,14 @@ private func encodeNameSection(
     let globalNames = nameMapEntries(module.globals)
     let elemNames = nameMapEntries(module.elementsMap)
     let dataNames = nameMapEntries(module.data)
-    let tagNames = nameMapEntries(module.tagsMap, nameAnnotation: { $0.nameAnnotation })
+    let tagNames = nameMapEntries(module.tagsMap)
     let fieldNames = module.types.enumerated().compactMap { i, decl -> (Int, [(Int, String)])? in
-        guard !decl.fieldNames.isEmpty else { return nil }
-        return (i, decl.fieldNames.map { ($0.value, $0.key) }.sorted { $0.0 < $1.0 })
+        // The `@name` annotation of a field if it has one, and else its `$id`.
+        var names: [Int: String] = [:]
+        for (id, field) in decl.fieldNames { names[field] = id }
+        for (field, annotation) in decl.declared?.fieldNameAnnotations ?? [:] { names[field] = "$" + annotation }
+        guard !names.isEmpty else { return nil }
+        return (i, names.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 })
     }
 
     let hasAnyNames =
@@ -1112,7 +1117,7 @@ private func encodeNameSection(
                     encoder.encodeVector(names) { local, encoder in
                         let (localIndex, name) = local
                         encoder.writeUnsignedLEB128(UInt(localIndex))
-                        encoder.encode(String(name.dropFirst()))
+                        encoder.encode(name)
                     }
                 }
             }
@@ -1125,7 +1130,7 @@ private func encodeNameSection(
                     encoder.encodeVector(names) { label, encoder in
                         let (labelIndex, name) = label
                         encoder.writeUnsignedLEB128(UInt(labelIndex))
-                        encoder.encode(String(name.dropFirst()))
+                        encoder.encode(name)
                     }
                 }
             }

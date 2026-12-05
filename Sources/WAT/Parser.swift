@@ -469,6 +469,14 @@ internal struct Parser {
             )
         }
 
+        if name == "name" {
+            do throws(WatParserError) {
+                try NameSectionCheck.check(content)
+            } catch {
+                throw WatParserError(error.message, location: token.location(in: lexer))
+            }
+        }
+
         return CustomSectionDecl(
             name: name, placement: placement, content: content
         )
@@ -538,6 +546,17 @@ internal struct Parser {
         return bytes[0]
     }
 
+    /// Consumes the `(@name "...")` annotation naming the binding just parsed, if there is one.
+    /// There may be only one: `what` names the binding in the error for a second.
+    mutating func takeBindingNameAnnotation(_ what: String) throws(WatParserError) -> String? {
+        let location = lexer.location()
+        guard let name = try takeNameAnnotation() else { return nil }
+        if try takeNameAnnotation() != nil {
+            throw WatParserError("@name annotation: multiple \(what) names", location: location)
+        }
+        return name
+    }
+
     mutating func skipParenBlock() throws(WatParserError) {
         try lexer.skipBalancedParens()
     }
@@ -571,25 +590,43 @@ extension Parser {
         mayHaveName: Bool,
         parseType: (inout Parser) throws(WatParserError) -> T
     ) throws(WatParserError) -> ([T], [Name?]) {
+        let (types, names, _) = try parseParamListWithAnnotations(mayHaveName: mayHaveName, parseType: parseType)
+        return (types, names)
+    }
+
+    /// ``parseParamList(mayHaveName:parseType:)``, with the `(@name "...")` annotation of each
+    /// parameter. A parameter that is named declares one type only.
+    mutating func parseParamListWithAnnotations<T>(
+        mayHaveName: Bool,
+        parseType: (inout Parser) throws(WatParserError) -> T
+    ) throws(WatParserError) -> ([T], [Name?], [String?]) {
         var types: [T] = []
         var names: [Name?] = []
+        var annotations: [String?] = []
         while try takeParenBlockStart("param") {
-            if mayHaveName {
-                if let id = try takeId() {
-                    let valueType = try parseType(&self)
-                    types.append(valueType)
-                    names.append(id)
-                    try expect(.rightParen)
-                    continue
+            let id = mayHaveName ? try takeId() : nil
+            let location = lexer.location()
+            let annotation = try takeBindingNameAnnotation("param")
+            if annotation != nil, !mayHaveName {
+                throw WatParserError("@name annotation: param names not allowed here", location: location)
+            }
+            if id != nil || annotation != nil {
+                types.append(try parseType(&self))
+                names.append(id)
+                annotations.append(annotation)
+                guard try take(.rightParen) else {
+                    throw WatParserError("@name annotation: multiple params declared", location: lexer.location())
                 }
+                continue
             }
             while try !take(.rightParen) {
                 let valueType = try parseType(&self)
                 types.append(valueType)
                 names.append(nil)
+                annotations.append(nil)
             }
         }
-        return (types, names)
+        return (types, names, annotations)
     }
 
     /// Parse a list of `(result ...)` clauses.

@@ -57,6 +57,14 @@ wabt 1.0.42.
   an empty import name followed by `0x7F` or `0x7E` was a malformed import kind before, and no
   core test has one. The text format's `(import "m" (item ...) ...)` is encoded as one import per
   item, not as a group.
+- **Extended name section:** the text format takes `@name` on types, fields, functions,
+  parameters, locals, labels, tables, memories, globals, tags and segments, and writes them to the
+  name section in place of `$id`s, as wasm-tools does. The parameter names of types and tags
+  (subsections 12 and 13) are parsed but not written. A `(@custom "name" ...)` annotation's
+  contents are checked to decode (`Sources/WAT/NameSectionCheck.swift`), but its indices are not
+  checked against the module: `UnsupportedSpectests` skips the 27 directives of
+  `extended-name-section/custom/name.wast` that need it. The engine reads only function names,
+  and ignores a name section it cannot decode, as it does any custom section.
 - **Nesting limits:** components may nest 32 deep (`maxComponentNestingDepth` in
   `ParsedComponentBuilder.swift`), and instantiations 32 deep (`maxInstantiationDepth` in
   `ComponentLoader.swift`), which nesting does not bound: a component can instantiate one defined

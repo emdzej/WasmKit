@@ -593,6 +593,57 @@ struct EncoderTests {
         }
     }
 
+    /// `@name` annotations give the names of the name section. The bytes are what wasm-tools 1.244
+    /// writes for this module, which has no syntax for field names.
+    @Test
+    func encodeNameAnnotations() throws {
+        let features = WasmFeatureSet.default.union([.gc, .functionReferences])
+        let bytes = try wat2wasm(
+            """
+            (module
+              (type (@name "T") (func (param i32)))
+              (type (@name "S") (struct (field i32)))
+              (table (@name "tb") 1 funcref)
+              (memory (@name "mem") 1)
+              (global (@name "glb") i32 (i32.const 0))
+              (tag (@name "tg") (type 0))
+              (func (@name "fn") (param (@name "p") i32) (local (@name "l") i64)
+                block (@name "lbl") end)
+              (elem (@name "el") func 0)
+              (data (@name "dt") "x")
+            )
+            """,
+            features: features,
+            options: EncodeOptions(nameSection: true)
+        )
+        let expected = Self.bytes(
+            hex: "046e616d650105010002666e020901000200017001016c030801000100036c626c0407020001540101530505010002746206060100036d656d0706010003676c620805010002656c090501000264740b050100027467"
+        )
+        #expect(Array(bytes.suffix(expected.count)) == expected)
+    }
+
+    @Test
+    func encodeFieldNameAnnotation() throws {
+        let features = WasmFeatureSet.default.union([.gc, .functionReferences])
+        let bytes = try wat2wasm(
+            #"(module (type (struct (field $a i32) (field (@name "b") i64))))"#,
+            features: features, options: EncodeOptions(nameSection: true))
+        // Subsection 10: type 0 has fields 0 = "a" and 1 = "b".
+        let expected: [UInt8] = [0x0a, 0x09, 0x01, 0x00, 0x02, 0x00, 0x01, 0x61, 0x01, 0x01, 0x62]
+        #expect(Array(bytes.suffix(expected.count)) == expected)
+    }
+
+    static func bytes(hex: String) -> [UInt8] {
+        var bytes: [UInt8] = []
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            bytes.append(UInt8(hex[index..<next], radix: 16)!)
+            index = next
+        }
+        return bytes
+    }
+
     @Test
     func encodeNameSection() throws {
         let bytes = try wat2wasm(

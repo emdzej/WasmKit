@@ -401,10 +401,10 @@ func parseWAT(_ parser: inout Parser, features: WasmFeatureSet) throws(WatParser
             groups.append((start..<unresolvedTypesMapping.count, isRec))
         }
         for group in groups {
-            var members: [(id: Name?, sub: WatParser.ResolvedSubType)] = []
+            var members: [(id: Name?, nameAnnotation: String?, sub: WatParser.ResolvedSubType)] = []
             for index in group.range {
                 let decl = unresolvedTypesMapping[index]
-                members.append((decl.id, try decl.sub.resolve(unresolvedTypesMapping)))
+                members.append((decl.id, decl.nameAnnotation, try decl.sub.resolve(unresolvedTypesMapping)))
             }
             try typesMap.addExplicitGroup(members, isRec: group.isRec)
         }

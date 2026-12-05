@@ -32,6 +32,12 @@ struct IdentifierKey: Hashable {
 protocol NamedFieldDecl {
     /// The name of the module field declaration specified in $id form
     var id: Name? { get }
+    /// The name from `(@name "...")`, which the name section prefers over `id`.
+    var nameAnnotation: String? { get }
+}
+
+extension NamedFieldDecl {
+    var nameAnnotation: String? { nil }
 }
 
 /// A module field declaration that may be imported from another module
@@ -123,6 +129,7 @@ typealias TypesNameMapping = NameMapping<TypesMap.NamedResolvedType>
 struct TypesMap {
     struct NamedResolvedType: NamedFieldDecl {
         let id: Name?
+        var nameAnnotation: String? = nil
         /// The function type, or an empty placeholder for a struct or array type.
         let type: WatParser.FunctionType
         /// The definition written in a `type` or `rec` field, or `nil` for an implicit function type.
@@ -151,16 +158,16 @@ struct TypesMap {
 
     /// Adds the types of one `type` or `rec` field, in order. Every such type gets its own index.
     mutating func addExplicitGroup(
-        _ members: [(id: Name?, sub: WatParser.ResolvedSubType)], isRec: Bool
+        _ members: [(id: Name?, nameAnnotation: String?, sub: WatParser.ResolvedSubType)], isRec: Bool
     ) throws(WatParserError) {
         let start = nameMapping.count
         for member in members {
-            try addExplicit(id: member.id, sub: member.sub, isRec: isRec)
+            try addExplicit(id: member.id, nameAnnotation: member.nameAnnotation, sub: member.sub, isRec: isRec)
         }
         explicitGroups.append((start..<nameMapping.count, isRec))
     }
 
-    private mutating func addExplicit(id: Name?, sub: WatParser.ResolvedSubType, isRec: Bool) throws(WatParserError) {
+    private mutating func addExplicit(id: Name?, nameAnnotation: String?, sub: WatParser.ResolvedSubType, isRec: Bool) throws(WatParserError) {
         let funcType: WatParser.FunctionType
         switch sub.body {
         case .function(let signature):
@@ -168,7 +175,7 @@ struct TypesMap {
         case .structType, .arrayType:
             funcType = WatParser.FunctionType(signature: FunctionType(parameters: [], results: []), parameterNames: [])
         }
-        let index = try nameMapping.add(NamedResolvedType(id: id, type: funcType, declared: sub))
+        let index = try nameMapping.add(NamedResolvedType(id: id, nameAnnotation: nameAnnotation, type: funcType, declared: sub))
         // As in wasm-tools, an implicit type use may reuse an explicit type outside `rec`, final or not,
         // and never a `rec` member.
         if !isRec, case .function(let signature) = sub.body, indices[signature] == nil {

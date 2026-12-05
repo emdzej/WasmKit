@@ -45,7 +45,8 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
     let locals: LocalsMap
     let features: WasmFeatureSet
     private var labelStack = LabelStack()
-    /// Collected label names for the name section: (labelIndex, name)
+    /// Collected label names for the name section: (labelIndex, name), the `@name` annotation
+    /// if there is one and else the `$id` without its `$`.
     private(set) var collectedLabelNames: [(Int, String)] = []
     private var nextLabelIndex: Int = 0
 
@@ -709,27 +710,33 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
 extension ExpressionParser {
     /// Opens a block-like instruction's label, numbering it for the name section in the order
     /// blocks begin.
-    private mutating func pushLabel(_ label: Name?) {
+    private mutating func pushLabel(_ label: Name?, nameAnnotation: String? = nil) {
         self.labelStack.push(label)
-        if let label {
-            collectedLabelNames.append((nextLabelIndex, label.value))
+        if let name = nameAnnotation ?? label.map({ String($0.value.dropFirst()) }) {
+            collectedLabelNames.append((nextLabelIndex, name))
         }
         nextLabelIndex += 1
     }
 
-    mutating func visitBlock(wat: inout Wat) throws(WatParserError) -> BlockType {
+    /// The label of a block instruction, and its `(@name "...")`.
+    private mutating func blockLabel() throws(WatParserError) -> (Name?, String?) {
         let label = try parser.takeId()
-        pushLabel(label)
+        return (label, try parser.takeBindingNameAnnotation("label"))
+    }
+
+    mutating func visitBlock(wat: inout Wat) throws(WatParserError) -> BlockType {
+        let (label, nameAnnotation) = try blockLabel()
+        pushLabel(label, nameAnnotation: nameAnnotation)
         return try blockType(wat: &wat)
     }
     mutating func visitLoop(wat: inout Wat) throws(WatParserError) -> BlockType {
-        let label = try parser.takeId()
-        pushLabel(label)
+        let (label, nameAnnotation) = try blockLabel()
+        pushLabel(label, nameAnnotation: nameAnnotation)
         return try blockType(wat: &wat)
     }
     mutating func visitIf(wat: inout Wat) throws(WatParserError) -> BlockType {
-        let label = try parser.takeId()
-        pushLabel(label)
+        let (label, nameAnnotation) = try blockLabel()
+        pushLabel(label, nameAnnotation: nameAnnotation)
         return try blockType(wat: &wat)
     }
     mutating func visitBr(wat: inout Wat) throws(WatParserError) -> UInt32 {
@@ -763,7 +770,7 @@ extension ExpressionParser {
         return UInt32(try wat.tagsMap.resolve(use: use).index)
     }
     mutating func visitTryTable(wat: inout Wat) throws(WatParserError) -> (blockType: BlockType, tryCatch: TryCatch) {
-        let label = try parser.takeId()
+        let (label, nameAnnotation) = try blockLabel()
         let bt = try blockType(wat: &wat)
         var catches: [CatchClause] = []
         while true {
@@ -794,7 +801,7 @@ extension ExpressionParser {
         // Push the try_table's label AFTER parsing catch clauses, since catch clause
         // labels are resolved from the enclosing scope (the try_table's own label
         // is only in scope for the body instructions).
-        pushLabel(label)
+        pushLabel(label, nameAnnotation: nameAnnotation)
         return (bt, TryCatch(catches: catches))
     }
     mutating func visitBrOnNull(wat: inout Wat) throws(WatParserError) -> UInt32 {

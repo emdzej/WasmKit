@@ -583,6 +583,11 @@ extension WASTRunContext {
             features.insert(.multiMemory)
             features.insert(.memory64)
         }
+        if rootPath.hasSuffix("extended-name-section/custom") {
+            // The proposal's tests name struct fields and `rec` types.
+            features.insert(.gc)
+            features.insert(.functionReferences)
+        }
         if rootPath.hasSuffix("compact-import-section") {
             // The proposal's tests import two memories in one group.
             features.insert(.multiMemory)

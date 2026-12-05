@@ -4,6 +4,7 @@ add_wasmkit_library(WAT
   Lexer.swift
   Location.swift
   NameMapping.swift
+  NameSectionCheck.swift
   ParseTextInstruction.swift
   Parser.swift
   Parser/ExpressionParser.swift
