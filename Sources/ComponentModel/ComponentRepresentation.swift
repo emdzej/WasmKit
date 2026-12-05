@@ -163,6 +163,51 @@ public enum CanonicalDefinition {
     case resourceDrop(typeIndex: UInt32)
     /// Get resource representation
     case resourceRep(typeIndex: UInt32)
+
+    // Component Model async built-ins, each a core function. A type index is a `stream` or
+    // `future` type's; `cancellable` and `isAsync` are the built-in's `cancellable` and
+    // `async` immediates.
+
+    case backpressureSet
+    case backpressureInc
+    case backpressureDec
+    /// `task.return` of a function with the given result type.
+    case taskReturn(result: ComponentDefValType?, options: [CanonicalOption])
+    case taskCancel
+    case contextGet(index: UInt32)
+    case contextSet(index: UInt32)
+    case threadYield(cancellable: Bool)
+    case subtaskCancel(isAsync: Bool)
+    case subtaskDrop
+    case streamNew(typeIndex: UInt32)
+    case streamRead(typeIndex: UInt32, options: [CanonicalOption])
+    case streamWrite(typeIndex: UInt32, options: [CanonicalOption])
+    case streamCancelRead(typeIndex: UInt32, isAsync: Bool)
+    case streamCancelWrite(typeIndex: UInt32, isAsync: Bool)
+    case streamDropReadable(typeIndex: UInt32)
+    case streamDropWritable(typeIndex: UInt32)
+    case futureNew(typeIndex: UInt32)
+    case futureRead(typeIndex: UInt32, options: [CanonicalOption])
+    case futureWrite(typeIndex: UInt32, options: [CanonicalOption])
+    case futureCancelRead(typeIndex: UInt32, isAsync: Bool)
+    case futureCancelWrite(typeIndex: UInt32, isAsync: Bool)
+    case futureDropReadable(typeIndex: UInt32)
+    case futureDropWritable(typeIndex: UInt32)
+    case errorContextNew(options: [CanonicalOption])
+    case errorContextDebugMessage(options: [CanonicalOption])
+    case errorContextDrop
+    case waitableSetNew
+    case waitableSetWait(cancellable: Bool, memoryIndex: UInt32)
+    case waitableSetPoll(cancellable: Bool, memoryIndex: UInt32)
+    case waitableSetDrop
+    case waitableJoin
+    case threadIndex
+    /// `thread.new-indirect` of a core function type, calling through a core table.
+    case threadNewIndirect(typeIndex: UInt32, tableIndex: UInt32)
+    case threadSwitchTo(cancellable: Bool)
+    case threadSuspend(cancellable: Bool)
+    case threadResumeLater
+    case threadYieldTo(cancellable: Bool)
 }
 
 /// A canonical option.

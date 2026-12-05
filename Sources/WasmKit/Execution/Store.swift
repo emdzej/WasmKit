@@ -104,6 +104,11 @@ public final class Store {
     /// Stacks for the calls made through this store.
     let executionStacks: ExecutionStackPool
 
+    #if ComponentModel
+        /// The scheduler of the store's component threads, once a component runs.
+        var _componentAsync: ComponentAsyncRuntime?
+    #endif
+
     /// Create a new store associated with the given engine.
     public init(engine: Engine) {
         self.engine = engine

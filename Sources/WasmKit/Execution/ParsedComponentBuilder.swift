@@ -107,6 +107,7 @@
             case canonLift
             case canonLower
             case resourceIntrinsic(ParsedResourceIntrinsic)
+            case builtin(ParsedBuiltin)
             case type
             case `import`
             case export
@@ -310,6 +311,8 @@
                     componentInstanceIndex += 1
                 case .resourceIntrinsic(let intrinsic):
                     result.orderedDefinitions.append(.resourceIntrinsic(intrinsic))
+                case .builtin(let builtin):
+                    result.orderedDefinitions.append(.builtin(builtin))
                 case .alias:
                     result.orderedDefinitions.append(.alias(index: aliasIndex))
                     aliasIndex += 1
@@ -478,6 +481,28 @@
             case .resourceRep(let typeIndex):
                 orderedDefs.append(.resourceIntrinsic(.rep(typeIndex: ComponentTypeIndex(rawValue: Int(typeIndex)))))
                 coreFunctionSpace.append(.resourceIntrinsic)
+
+            default:
+                // An async built-in: its options, memory and table resolve here, its types at
+                // instantiation.
+                var options = ParsedCanonOptions()
+                var table: ParsedCanonTable?
+                switch canonDef {
+                case .taskReturn(_, let rawOptions), .streamRead(_, let rawOptions), .streamWrite(_, let rawOptions),
+                    .futureRead(_, let rawOptions), .futureWrite(_, let rawOptions), .errorContextNew(let rawOptions),
+                    .errorContextDebugMessage(let rawOptions):
+                    try parseCanonicalOptions(rawOptions, into: &options)
+                case .waitableSetWait(_, let memoryIndex), .waitableSetPoll(_, let memoryIndex):
+                    let (instanceIndex, memoryName) = try resolveCoreMemoryIndex(Int(memoryIndex))
+                    options.memory = ParsedCanonMemory(coreInstanceIndex: instanceIndex, memoryName: memoryName)
+                case .threadNewIndirect(_, let tableIndex):
+                    let (instanceIndex, tableName) = try resolveCoreTableIndex(Int(tableIndex))
+                    table = ParsedCanonTable(coreInstanceIndex: instanceIndex, tableName: tableName)
+                default:
+                    break
+                }
+                orderedDefs.append(.builtin(ParsedBuiltin(definition: canonDef, options: options, table: table)))
+                coreFunctionSpace.append(.resourceIntrinsic)
             }
         }
 
@@ -592,11 +617,29 @@
                         coreInstanceIndex: instanceIndex,
                         functionName: funcName
                     )
-                case .async, .callback:
-                    // Async support is deferred
-                    break
+                case .async:
+                    parsedOptions.isAsync = true
+                case .callback(let funcIndex):
+                    let (instanceIndex, funcName) = try resolveCoreFunctionIndex(Int(funcIndex))
+                    parsedOptions.callback = ParsedCanonFunc(coreInstanceIndex: instanceIndex, functionName: funcName)
                 }
             }
+        }
+
+        private func resolveCoreTableIndex(_ index: Int) throws -> (coreInstanceIndex: Int, tableName: String) {
+            var coreTableCounter = 0
+            for alias in aliases {
+                if case .core(.table) = alias.sort {
+                    if coreTableCounter == index {
+                        guard case .coreInstanceExport(let instanceIndex, let name) = alias.source else {
+                            throw ComponentParseError.unsupported("Unsupported core table alias source")
+                        }
+                        return (instanceIndex, name)
+                    }
+                    coreTableCounter += 1
+                }
+            }
+            throw ComponentParseError.invalidIndex("Core table index \(index) out of bounds")
         }
 
         private func resolveCoreMemoryIndex(_ index: Int) throws -> (coreInstanceIndex: Int, memoryName: String) {

@@ -137,7 +137,7 @@ Proposals are grouped by their [phase](https://github.com/WebAssembly/meetings/b
 
 | Proposal | Status | WasmKit version |
 |----------|--------|-----------------|
-| [Component Model](https://github.com/webassembly/component-model) | 🚧 In progress | `main` branch |
+| [Component Model](https://github.com/webassembly/component-model) | ✅ Implemented, async included, checked by the [spec test suite](./Tests/WATTests/ComponentAsyncTests.swift) | `main` branch |
 
 ### WASI
 

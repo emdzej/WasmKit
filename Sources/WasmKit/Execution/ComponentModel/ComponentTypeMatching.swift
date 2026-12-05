@@ -356,6 +356,10 @@
                 }
                 guard resource.type === type else { throw ComponentTypeMismatch("resource types are not the same") }
 
+            // The end knows what it reads, which the type checks when a guest reads it.
+            case (.stream, .stream), (.future, .future):
+                break
+
             default:
                 throw ComponentTypeMismatch("expected \(ComponentTypeMatcher.describe(type)), found \(Self.describe(value))")
             }
@@ -386,6 +390,9 @@
             case .result: return "result"
             case .own: return "own"
             case .borrow: return "borrow"
+            case .stream: return "stream"
+            case .future: return "future"
+            case .errorContext: return "error-context"
             }
         }
     }

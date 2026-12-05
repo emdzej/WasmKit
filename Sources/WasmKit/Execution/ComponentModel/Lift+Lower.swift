@@ -13,6 +13,7 @@
     let MAX_FLAT_PARAMS = 16
     /// The most core results a function returns directly; more are returned in memory.
     let MAX_FLAT_RESULTS = 1
+    let MAX_FLAT_ASYNC_PARAMS = 4
 
     /// The type information the canonical ABI needs: resolving type indices of one component.
     struct CanonicalABITypes {
@@ -81,7 +82,7 @@
                 case .s32, .u32, .float32, .char, .string, .errorContext: return 4
                 case .s64, .u64, .float64: return 8
                 }
-            case .list, .own, .borrow: return 4
+            case .list, .own, .borrow, .stream, .future: return 4
             case .record(let fields): return try fields.reduce(1) { max($0, try alignment(resolve($1.type))) }
             case .tuple(let elements): return try elements.reduce(1) { max($0, try alignment(resolve($1))) }
             case .flags(let labels): return min(Self.flagsSize(labels.count), 4)
@@ -105,7 +106,7 @@
                 case .s64, .u64, .float64, .string: return 8
                 }
             case .list: return 8
-            case .own, .borrow: return 4
+            case .own, .borrow, .stream, .future: return 4
             case .record(let fields): return try fieldsSize(fields.map { try resolve($0.type) })
             case .tuple(let elements): return try fieldsSize(elements.map(resolve))
             case .flags(let labels): return Self.flagsSize(labels.count)
@@ -147,7 +148,7 @@
                 case .string: return [.i32, .i32]
                 }
             case .list: return [.i32, .i32]
-            case .own, .borrow: return [.i32]
+            case .own, .borrow, .stream, .future: return [.i32]
             case .record(let fields): return try fields.flatMap { try flatten(resolve($0.type)) }
             case .tuple(let elements): return try elements.flatMap { try flatten(resolve($0)) }
             case .flags(let labels): return Array(repeating: .i32, count: max(1, (labels.count + 31) / 32))
@@ -181,6 +182,19 @@
         /// The core type of a function, as `flatten_functype`: `lifting` for a `canon lift`,
         /// whose results come back through a returned pointer, or not for a `canon lower`, whose
         /// caller passes a pointer to write them to.
+        func flattenFunctionType(_ type: ComponentFuncType, lifting: Bool, options: CanonOptions) throws -> FunctionType {
+            guard options.isAsync else { return try flattenFunctionType(type, lifting: lifting) }
+            var parameters = try type.params.flatMap { try flatten($0.type) }
+            let results = try type.result.map(flatten) ?? []
+            if lifting {
+                if parameters.count > MAX_FLAT_PARAMS { parameters = [.i32] }
+                return FunctionType(parameters: parameters, results: options.callback != nil ? [.i32] : [])
+            }
+            if parameters.count > MAX_FLAT_ASYNC_PARAMS { parameters = [.i32] }
+            if !results.isEmpty { parameters.append(.i32) }
+            return FunctionType(parameters: parameters, results: [.i32])
+        }
+
         func flattenFunctionType(_ type: ComponentFuncType, lifting: Bool) throws -> FunctionType {
             var parameters = try type.params.flatMap { try flatten($0.type) }
             if parameters.count > MAX_FLAT_PARAMS {
@@ -386,7 +400,7 @@
                     let taggedCodeUnits = try loadInt(pointer + 4, as: UInt32.self)
                     return .string(try loadString(begin: Int(begin), taggedCodeUnits: taggedCodeUnits))
                 case .errorContext:
-                    throw types.unsupported(t)
+                    return try liftErrorContext(try loadInt(pointer, as: UInt32.self))
                 }
             case .list(let element):
                 let begin = try loadInt(pointer, as: UInt32.self)
@@ -394,6 +408,8 @@
                 return .list(try loadList(begin: Int(begin), length: Int(length), element: types.resolve(element)))
             case .own, .borrow:
                 return try liftHandle(t, try loadInt(pointer, as: UInt32.self))
+            case .stream, .future:
+                return try liftAsyncValue(t, try loadInt(pointer, as: UInt32.self))
             case .record(let fields):
                 let values = try loadFields(fields.map { try types.resolve($0.type) }, at: pointer)
                 return .record(zip(fields, values).map { ($0.name, $1) })
@@ -519,6 +535,10 @@
                 try storeInt(UInt32(length), at: pointer + 4)
             case (.own, _), (.borrow, _):
                 try storeInt(try lowerHandle(value, as: t), at: pointer)
+            case (.stream, _), (.future, _):
+                try storeInt(try lowerAsyncValue(value, as: t), at: pointer)
+            case (.inlined(.primitive(.errorContext)), .errorContext(let errorContext)):
+                try storeInt(try lowerErrorContext(errorContext), at: pointer)
             case (.record(let fields), .record(let values)):
                 try storeFields(
                     Self.recordFields(fields, values), types: fields.map { try types.resolve($0.type) }, at: pointer)
@@ -673,7 +693,7 @@
                     let taggedCodeUnits = try i32()
                     return .string(try loadString(begin: Int(begin), taggedCodeUnits: taggedCodeUnits))
                 case .errorContext:
-                    throw types.unsupported(t)
+                    return try liftErrorContext(try i32())
                 }
             case .list(let element):
                 let begin = try i32()
@@ -681,6 +701,8 @@
                 return .list(try loadList(begin: Int(begin), length: Int(length), element: types.resolve(element)))
             case .own, .borrow:
                 return try liftHandle(t, try i32())
+            case .stream, .future:
+                return try liftAsyncValue(t, try i32())
             case .record(let fields):
                 return .record(try fields.map { ($0.name, try liftFlat(types.resolve($0.type), from: &values)) })
             case .tuple(let elements):
@@ -730,6 +752,10 @@
                 return [.i32(UInt32(begin)), .i32(UInt32(length))]
             case (.own, _), (.borrow, _):
                 return [.i32(try lowerHandle(value, as: t))]
+            case (.stream, _), (.future, _):
+                return [.i32(try lowerAsyncValue(value, as: t))]
+            case (.inlined(.primitive(.errorContext)), .errorContext(let errorContext)):
+                return [.i32(try lowerErrorContext(errorContext))]
             case (.record(let fields), .record(let values)):
                 var flat: [Value] = []
                 for (field, value) in zip(fields, try Self.recordFields(fields, values)) {
@@ -872,6 +898,49 @@
     // MARK: - Function boundaries
 
     extension CanonicalABIContext {
+        /// `lift_flat_values`: values of `types`, from flat core values, or loaded through the
+        /// pointer among them when they flatten to more than `maxFlat`.
+        mutating func liftValues(
+            _ values: inout FlatValues, types valueTypes: [ComponentDefValType], maxFlat: Int
+        ) throws -> [ComponentValue] {
+            if try valueTypes.flatMap(types.flatten).count > maxFlat {
+                guard case .i32(let pointer) = try values.next(.i32) else { preconditionFailure("coerced to i32") }
+                try checkRange(
+                    Int(pointer), count: try types.fieldsSize(valueTypes), alignment: try types.fieldsAlignment(valueTypes))
+                return try loadFields(valueTypes, at: Int(pointer))
+            }
+            return try valueTypes.map { try liftFlat($0, from: &values) }
+        }
+
+        /// `lower_flat_values`: `values` of `types` as flat core values, or stored in memory when
+        /// they flatten to more than `maxFlat`: at `outPointer` if there is one, which the core
+        /// values then leave out, or else where `realloc` gives room, which they point to.
+        mutating func lowerValues(
+            _ values: [ComponentValue], types valueTypes: [ComponentDefValType], maxFlat: Int,
+            outPointer: (() throws -> UInt32)? = nil
+        ) throws -> [Value] {
+            if try valueTypes.flatMap(types.flatten).count > maxFlat {
+                let alignment = try types.fieldsAlignment(valueTypes)
+                let size = try types.fieldsSize(valueTypes)
+                let pointer: Int
+                var flat: [Value] = []
+                if let outPointer {
+                    pointer = Int(try outPointer())
+                    try checkRange(pointer, count: size, alignment: alignment)
+                } else {
+                    pointer = try realloc(alignment: alignment, byteCount: size)
+                    flat = [.i32(UInt32(pointer))]
+                }
+                try storeFields(values, types: valueTypes, at: pointer)
+                return flat
+            }
+            var flat: [Value] = []
+            for (value, valueType) in zip(values, valueTypes) {
+                flat += try lowerFlat(value, as: valueType)
+            }
+            return flat
+        }
+
         /// Lowers a call's arguments into core values for a lifted function: flat, or stored in
         /// memory behind one pointer when they flatten to more than `MAX_FLAT_PARAMS`.
         mutating func lowerArguments(_ arguments: [ComponentValue], of type: ComponentFuncType) throws -> [Value] {

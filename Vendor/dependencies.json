@@ -21,7 +21,7 @@
   },
   "component-model": {
     "repository": "https://github.com/WebAssembly/component-model.git",
-    "revision": "0b951b72b3f4019edf386a93585782587d221a0c",
+    "revision": "dac78059d47dadf3221a71548463fadb294412e3",
     "categories": ["component-model"]
   },
   "wasm-tools-prebuilt": {

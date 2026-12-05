@@ -107,7 +107,8 @@
                             params: try type.params.map {
                                 ComponentFuncType.Param(name: $0.name, type: try copy($0.type, depth: depth))
                             },
-                            result: try type.result.map { try copy($0, depth: depth) }))
+                            result: try type.result.map { try copy($0, depth: depth) },
+                            isAsync: type.isAsync))
                 case .resource, .opaque: return entry
                 // Their declarations resolve against nested scopes, which a copy cannot follow.
                 case .instance, .component: return .opaque
@@ -195,9 +196,14 @@
     struct HandleTable {
         enum Element {
             case handle(ResourceHandle)
-            /// The thread running a call into the instance, which the spec keeps in the same
-            /// table, so a handle created during a call never takes the thread's index.
-            case thread
+            /// A thread of a call into the instance, which the spec keeps in the same table, so a
+            /// handle created during a call never takes the thread's index.
+            case thread(ComponentThread)
+            case errorContext(ComponentErrorContext)
+            case waitableSet(WaitableSet)
+            case subtask(Subtask)
+            /// An end of a stream or future.
+            case copyEnd(CopyEnd)
         }
 
         /// The spec's `Table.MAX_LENGTH`.
@@ -242,10 +248,59 @@
     /// `cx.inst`: lifting and lowering move handles in and out of that instance's table.
     final class ComponentInstanceState {
         var table = HandleTable()
+        /// The instance's cooperative threads, which have a table of their own.
+        var threads = HandleTable()
 
-        /// Whether a call into the instance is in progress. The spec traps rather than enter an
-        /// instance already on the stack (`Task.trap_if_on_the_stack`).
-        private(set) var isEntered = false
+        /// The store the instance is in, whose scheduler runs calls into it. Weak, as the store
+        /// owns what refers to the instance.
+        weak var store: Store?
+
+        /// The instance of the component whose definitions instantiated this one, if any: the
+        /// spec's `parent`.
+        var parent: ComponentInstanceState?
+
+        /// Whether this instance is `other` or encloses it: the spec's `is_reflexive_ancestor_of`.
+        func isReflexiveAncestor(of other: ComponentInstanceState) -> Bool {
+            var instance: ComponentInstanceState? = other
+            while let current = instance {
+                if current === self { return true }
+                instance = current.parent
+            }
+            return false
+        }
+
+        /// The spec's `call_might_be_recursive`: whether a call from `caller` into this instance
+        /// may re-enter an instance already on the stack. A call from the host, `fromHost`,
+        /// checks every task it is nested in, as the host may call back in from inside one.
+        func callMightBeRecursive(from caller: ComponentTask?, fromHost: Bool) -> Bool {
+            guard fromHost else {
+                guard let caller else { return false }
+                return caller.instance.isReflexiveAncestor(of: self) || isReflexiveAncestor(of: caller.instance)
+            }
+            var ancestors: [ComponentInstanceState] = []
+            var instance: ComponentInstanceState? = self
+            while let current = instance {
+                ancestors.append(current)
+                instance = current.parent
+            }
+            var task = caller
+            while let current = task {
+                var instance: ComponentInstanceState? = current.instance
+                while let enclosing = instance {
+                    if ancestors.contains(where: { $0 === enclosing }) { return true }
+                    instance = enclosing.parent
+                }
+                task = current.supertask
+            }
+            return false
+        }
+
+        /// The spec's `backpressure`: while above 0, async calls wait to enter the instance.
+        var backpressure = 0
+        /// The spec's `exclusive`: whether a task that needs the instance to itself is in it.
+        var isExclusive = false
+        /// The spec's `num_waiting_to_enter`.
+        var waitingToEnter = 0
 
         /// The spec's `may_leave`: false while the runtime lowers values into the instance's
         /// memory, with its `realloc`, and while its post-return function runs. Calling out
@@ -268,8 +323,10 @@
         }
 
         /// The handle at `index`, which must be one to a resource of `type`.
-        func handle(_ index: UInt32, of type: ComponentResourceType) throws -> ResourceHandle {
-            try Self.check(table.get(index), index: index, type: type)
+        /// `unknownIfNotAResource` reports a slot holding something other than a resource
+        /// handle as an unknown index, as wasmtime's `resource.rep` does.
+        func handle(_ index: UInt32, of type: ComponentResourceType, unknownIfNotAResource: Bool = false) throws -> ResourceHandle {
+            try Self.check(table.get(index), index: index, type: type, unknownIfNotAResource: unknownIfNotAResource)
         }
 
         /// Removes the handle at `index`, which must be one to a resource of `type`.
@@ -284,9 +341,12 @@
         }
 
         private static func check(
-            _ element: HandleTable.Element, index: UInt32, type: ComponentResourceType
+            _ element: HandleTable.Element, index: UInt32, type: ComponentResourceType, unknownIfNotAResource: Bool
         ) throws -> ResourceHandle {
             guard case .handle(let handle) = element else {
+                if unknownIfNotAResource {
+                    throw CanonicalABIError(description: "unknown handle index \(index)")
+                }
                 throw CanonicalABIError(description: "index \(index) is not a resource")
             }
             guard handle.type === type else {
@@ -371,28 +431,33 @@
 
         /// `resource.rep`.
         func resourceRep(_ type: ComponentResourceType, index: UInt32) throws -> UInt32 {
-            try handle(index, of: type).rep
+            try handle(index, of: type, unknownIfNotAResource: true).rep
         }
 
         // MARK: Calls
 
-        /// Runs `body` as a call into this instance: the spec's `Task`, which holds a thread
-        /// in the table for the call's duration and requires every borrow lent to the call to
-        /// be dropped by its end.
+        /// Runs `body` as a synchronous call into this instance from the running task, or the
+        /// host: the spec's `Task`, which holds a thread in the table for the call's duration and
+        /// requires every borrow lent to the call to be dropped by its end.
         func enterCall<R>(_ body: (CallScope) throws -> R) throws -> R {
-            guard !isEntered else {
-                throw CanonicalABIError(description: "cannot enter component instance")
+            let runtime = store?.componentAsync ?? ComponentAsyncRuntime()
+            let task = ComponentTask(
+                options: CanonOptions(), instance: self, type: ComponentFuncType(params: [], result: nil),
+                supertask: runtime.current?.task, onResolve: { _ in })
+            try ComponentTask.trapIfRecursive(task.supertask, into: self, fromHost: false)
+            var result: R?
+            try withoutActuallyEscaping(body) { body in
+                let thread = try ComponentThread(task: task, runtime: runtime, canBlock: false) { thread in
+                    thread.index = try self.threads.add(.thread(thread))
+                    result = try body(task.scope)
+                    guard task.scope.borrowCount == 0 else {
+                        throw CanonicalABIError(description: "borrow handles still remain at the end of the call")
+                    }
+                    task.state = .resolved
+                }
+                try thread.resume()
             }
-            isEntered = true
-            defer { isEntered = false }
-            let threadIndex = try table.add(.thread)
-            defer { _ = try? table.remove(threadIndex) }
-            let scope = CallScope()
-            let result = try body(scope)
-            guard scope.borrowCount == 0 else {
-                throw CanonicalABIError(description: "borrow handles still remain at the end of the call")
-            }
-            return result
+            return result!
         }
     }
 

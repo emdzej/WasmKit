@@ -71,6 +71,12 @@
                 return "own(\(resource.rep))"
             case .borrow(let resource):
                 return "borrow(\(resource.rep))"
+            case .stream:
+                return "stream"
+            case .future:
+                return "future"
+            case .errorContext:
+                return "error-context"
             }
         }
     }

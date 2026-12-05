@@ -250,14 +250,21 @@
                     (type $e (enum "first" "second"))
                     (func (export "pick") (param "which" $e) (param "a" u32) (param "b" u32) (result u32)
                       (canon lift (core func $i "pick"))))
+                  (component $caller
+                    (type $e (enum "first" "second"))
+                    (import "pick" (func $pick (param "which" $e) (param "a" u32) (param "b" u32) (result u32)))
+                    (core func $lowered (canon lower (func $pick)))
+                    (core module $caller
+                      (import "host" "pick" (func $pick (param i32 i32 i32) (result i32)))
+                      (func (export "run") (param i32) (result i32)
+                        (call $pick (local.get 0) (i32.const 10) (i32.const 20))))
+                    (core instance $c (instantiate $caller (with "host" (instance (export "pick" (func $lowered))))))
+                    (func (export "run") (param "which" u32) (result u32) (canon lift (core func $c "run"))))
                   (instance $p (instantiate $picker))
-                  (core func $lowered (canon lower (func $p "pick")))
-                  (core module $caller
-                    (import "host" "pick" (func $pick (param i32 i32 i32) (result i32)))
-                    (func (export "run") (param i32) (result i32)
-                      (call $pick (local.get 0) (i32.const 10) (i32.const 20))))
-                  (core instance $c (instantiate $caller (with "host" (instance (export "pick" (func $lowered))))))
-                  (func (export "run") (param "which" u32) (result u32) (canon lift (core func $c "run"))))
+                  ;; A sibling calls the picker: a component calling into one it encloses would
+                  ;; be a recursive call, which traps.
+                  (instance $c (instantiate $caller (with "pick" (func $p "pick"))))
+                  (func (export "run") (alias export $c "run")))
                 """)
             let run = try function(instance, "run")
             #expect("\(try run.invoke([.u32(0)]))" == "\([ComponentValue.u32(10)])")

@@ -146,9 +146,10 @@ public enum ComponentDefValType: Hashable {
 }
 
 public struct ComponentFuncType: Hashable {
-    public init(params: [ComponentFuncType.Param], result: ComponentDefValType?) {
+    public init(params: [ComponentFuncType.Param], result: ComponentDefValType?, isAsync: Bool = false) {
         self.params = params
         self.result = result
+        self.isAsync = isAsync
     }
 
     public struct Param: Hashable {
@@ -162,6 +163,8 @@ public struct ComponentFuncType: Hashable {
     }
     public let params: [Param]
     public let result: ComponentDefValType?
+    /// Whether the function is `async`, which lets a call to it block before it returns.
+    public let isAsync: Bool
 }
 
 public struct ComponentRecordField: Hashable {
@@ -223,6 +226,36 @@ public indirect enum ComponentValue {
     // Resource handles
     case own(ComponentResource)
     case borrow(ComponentResource)
+
+    // Component Model async
+    /// The readable end of a stream, which moves to whoever receives the value.
+    case stream(ComponentReadableEnd)
+    /// The readable end of a future, which moves to whoever receives the value.
+    case future(ComponentReadableEnd)
+    /// An error context, which copies to whoever receives the value.
+    case errorContext(ComponentErrorContext)
+}
+
+/// An error context: an immutable debug message, which passes between components by reference.
+public final class ComponentErrorContext {
+    /// The message the component that created the error context gave it.
+    public let debugMessage: String
+
+    public init(debugMessage: String) {
+        self.debugMessage = debugMessage
+    }
+}
+
+/// The readable end of a stream or future passed between components, or to and from a host.
+///
+/// The runtime keeps what the end reads from; a host can only pass the end on.
+public final class ComponentReadableEnd {
+    /// The stream or future the end reads from.
+    package let shared: AnyObject
+
+    package init(shared: AnyObject) {
+        self.shared = shared
+    }
 }
 
 /// A resource type.

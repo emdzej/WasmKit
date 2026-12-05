@@ -110,7 +110,8 @@
         func instantiate(
             _ definition: ComponentDefinition,
             imports: ComponentImports,
-            depth: Int = 0
+            depth: Int = 0,
+            parent: ComponentInstanceState? = nil
         ) throws -> ComponentInstance {
             guard depth <= Self.maxInstantiationDepth else {
                 throw ComponentLoaderError.instantiationFailed(
@@ -126,6 +127,8 @@
                 outer: definition.outer,
                 depth: depth
             )
+            context.state.store = store
+            context.state.parent = parent
 
             // Step 1: Process definitions in the order they appear in the binary. Each kind of
             // definition appends to its index space, and those spaces interleave: a core
@@ -165,6 +168,8 @@
                     }
                 case .resourceIntrinsic(let intrinsic):
                     context.coreFunctions.append(try processResourceIntrinsic(intrinsic, context: &context))
+                case .builtin(let builtin):
+                    context.coreFunctions.append(try processBuiltin(builtin, context: &context))
                 }
             }
 
@@ -414,6 +419,25 @@
         case canon(index: Int)
         /// A `resource.new`, `resource.drop` or `resource.rep`, which defines a core function
         case resourceIntrinsic(ParsedResourceIntrinsic)
+        /// A Component Model async built-in, such as `waitable-set.new`, which defines a core
+        /// function
+        case builtin(ParsedBuiltin)
+    }
+
+    /// A Component Model async built-in, with its options resolved to core instance exports.
+    public struct ParsedBuiltin {
+        /// The definition, whose type indices resolve at instantiation.
+        public let definition: CanonicalDefinition
+        /// Its options, or the memory of `waitable-set.wait` and `waitable-set.poll`.
+        public let options: ParsedCanonOptions
+        /// The table `thread.new-indirect` calls through.
+        public let table: ParsedCanonTable?
+    }
+
+    /// Reference to a core table, by the core instance exporting it.
+    public struct ParsedCanonTable {
+        public let coreInstanceIndex: Int
+        public let tableName: String
     }
 
     /// A canonical built-in on resources of the type at an index.
@@ -580,6 +604,12 @@
 
         /// String encoding
         public var stringEncoding: ComponentStringEncoding = .utf8
+
+        /// The `async` option: the function is lifted or lowered with the async ABI.
+        public var isAsync = false
+
+        /// The `callback` of an async lift: without one, the lift is stackful.
+        public var callback: ParsedCanonFunc?
 
         public init() {}
     }
@@ -1431,7 +1461,9 @@
                     imports.define(module: arg.name, sourceInstance.exports)
                 }
 
-                let instance = try module.instantiate(store: store, imports: imports)
+                // A start function runs as an implicitly synchronous task of the instance, which
+                // may not block.
+                let instance = try context.state.enterCall { _ in try module.instantiate(store: store, imports: imports) }
                 context.coreInstances.append(instance.handle)
 
             case .exports(let exports):
@@ -1578,7 +1610,8 @@
                 }
 
                 // Recursively instantiate the nested component
-                let nestedInstance = try instantiate(nestedComponent, imports: nestedImports, depth: context.depth + 1)
+                let nestedInstance = try instantiate(
+                    nestedComponent, imports: nestedImports, depth: context.depth + 1, parent: context.state)
                 context.nestedComponents.append(nestedInstance.handle)
                 context.componentInstances.append(nestedInstance.handle)
 
@@ -1757,7 +1790,8 @@
 
             // The core function must have the type the component function flattens to; otherwise
             // lifting would read its results as the wrong values.
-            let expectedCoreType = try CanonicalABITypes(space: context.types).flattenFunctionType(type, lifting: true)
+            let expectedCoreType = try CanonicalABITypes(space: context.types).flattenFunctionType(
+                type, lifting: true, options: canonOptions)
             guard coreFunction.type == expectedCoreType else {
                 throw ComponentLoaderError.instantiationFailed(
                     "canon lift of \(name): core type \(coreFunction.type) does not match \(expectedCoreType)")
@@ -1797,43 +1831,29 @@
             // The callee's type, whose indices resolve in its own space; its resource types are
             // the caller's too, as linking passed them along.
             let types = CanonicalABITypes(space: componentFunction.handle.types)
-            let coreFuncType = try types.flattenFunctionType(funcType, lifting: false)
+            let coreFuncType = try types.flattenFunctionType(funcType, lifting: false, options: options)
 
             // A host function that lifts the core arguments, calls the component function, and
             // lowers its results back for the core caller. Handles move through the caller's table.
             let store = self.store
             let instance = context.state
             let callsComponent: Bool
-            // A function lowered in the instance that lifts it would enter the instance it is
-            // called from: calling it traps, as in wasmtime, which calls it a degenerate adapter.
-            var isDegenerate = false
-            if case .lifted(_, _, let liftingInstance) = componentFunction.handle.implementation {
+            if case .lifted = componentFunction.handle.implementation {
                 callsComponent = true
-                isDegenerate = liftingInstance === instance
             } else {
                 callsComponent = false
             }
-            let wrappedFunction = Function(store: store, type: coreFuncType) { [componentFunction, isDegenerate] _, coreArgs in
-                guard !isDegenerate else {
-                    throw CanonicalABIError(description: "degenerate component adapter called")
-                }
-                try instance.checkMayLeave()
-                var abi = CanonicalABIContext(types: types, options: options, store: store, instance: instance)
-                abi.callsComponent = callsComponent
-                // The borrows lent to the call end with it, however it ends: a trap leaves the
-                // instance usable, and its handles must not stay lent.
-                defer { abi.releaseLenders() }
-                let componentArgs = try abi.liftArguments(coreArgs, of: funcType)
-                let results = try componentFunction.invoke(componentArgs)
-                // The results go into the caller's memory, with its `realloc`.
-                return try instance.withoutLeaving { try abi.lowerResults(results, of: funcType, arguments: coreArgs) }
+            let wrappedFunction = Function(store: store, type: coreFuncType) { [componentFunction] _, coreArgs in
+                try Self.lowerCall(
+                    componentFunction, coreArguments: coreArgs, options: options, types: types, store: store,
+                    instance: instance, callsComponent: callsComponent)
             }
 
             return wrappedFunction.handle
         }
 
         /// Resolve canonical options to runtime references.
-        private func resolveCanonOptions(
+        func resolveCanonOptions(
             _ options: ParsedCanonOptions,
             context: inout InstantiationContext
         ) throws -> CanonOptions {
@@ -1883,11 +1903,28 @@
                 postReturn = func_.handle
             }
 
+            var callback: InternalFunction?
+            if let callbackRef = options.callback {
+                guard callbackRef.coreInstanceIndex < context.coreInstances.count else {
+                    throw ComponentLoaderError.invalidCoreInstanceIndex(callbackRef.coreInstanceIndex)
+                }
+                let coreInstance = Instance(handle: context.coreInstances[callbackRef.coreInstanceIndex], store: store)
+                guard let function = coreInstance.exports[function: callbackRef.functionName] else {
+                    throw ComponentLoaderError.coreExportNotFound(
+                        instanceIndex: callbackRef.coreInstanceIndex,
+                        name: callbackRef.functionName
+                    )
+                }
+                callback = function.handle
+            }
+
             return CanonOptions(
                 memory: memory,
                 realloc: realloc,
                 postReturn: postReturn,
-                stringEncoding: options.stringEncoding
+                stringEncoding: options.stringEncoding,
+                isAsync: options.isAsync,
+                callback: callback
             )
         }
 

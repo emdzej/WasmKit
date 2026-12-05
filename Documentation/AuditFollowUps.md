@@ -95,15 +95,32 @@ wabt 1.0.42.
   before it in an enclosing component. Both recurse; in a debug build a 512 KiB test-thread stack
   overflowed at 40 to 60 levels of nesting, and at 50 to 70 instantiations. Real components go a
   handful deep, so the limits stay rather than the recursion becoming iterative.
-- **Degenerate adapters:** a core function lowered from a function the same component instance
-  lifts traps when called, "degenerate component adapter called", as in wasmtime, whose
-  `adapter.wast` expects it (`processCanonLower` in `ComponentLoader.swift`). The spec only
-  traps on reentering an instance a task is running in; this call can come from a start
-  function, which runs in no task.
+- **Reentrance:** a call traps, "cannot enter component instance", when the caller's instance
+  encloses the callee's or is enclosed by it, or, for a call from the host, when any task the
+  host is called from does (`callMightBeRecursive` in `Resources.swift`), as the spec's
+  `call_might_be_recursive`. Start functions run in an implicitly synchronous task of their
+  instance, so a function lowered in the instance that lifts it traps even when a start
+  function calls it, as wasmtime's `adapter.wast` expects.
+- **Component Model async:** tasks, threads, subtasks, waitable sets, streams and futures follow
+  the reference `definitions.py` of the pinned spec, and every file of the suite's `async`
+  directory passes (`ComponentAsyncTests`, which runs them from the text format, as wasm-tools
+  cannot write their values to JSON). A thread that may block, of an `async`-typed function or
+  one lifted `async`, runs on a POSIX thread of its own with an 8 MiB stack, handed control in
+  lock step, so it needs the `MultiThread` trait and POSIX threads; without them such a call
+  traps. A synchronous task runs on its caller's stack, and its `thread.switch-to` and
+  `thread.yield-to` run the other thread there. Where the reference and wasmtime differ, this
+  follows wasmtime, which the suite is written against: a yield always lets others run, a
+  partial copy that a cancel finds unreported shows as cancelled with its progress, and a
+  `task.return` without a result does not compare its options with the lift's. An error
+  context keeps the message it was created with, which the reference may drop; the suite has
+  no test of error contexts, so `ComponentAsyncTests.errorContexts` checks them. The cases of
+  `ComponentValue` for async (`stream`, `future`, `errorContext`) are new, so a `switch` over
+  it outside WasmKit needs them or a `default`.
 - **Component test coverage:** `ComponentResourceTests.suite` runs every file in
   `Vendor/component-model/test` but `async` from the binaries wasm-tools encodes, apart from
-  those its `unsupported` list gives a reason for: Component Model async, and files whose
-  `assert_return` values wasm-tools cannot write to JSON.
+  those its `unsupported` list gives a reason for: files whose `assert_return` values
+  wasm-tools cannot write to JSON, which `ComponentTests` and `ComponentAsyncTests` run from
+  the text format.
 - **Component text format:** parsed, expanded, resolved and encoded as `wast` 244 does
   (`Sources/WAT/Component`), so that every component of the suite, `async` included, encodes to
   the bytes wasm-tools 1.244 writes, name section included (`ComponentTextFormatTests`), and the

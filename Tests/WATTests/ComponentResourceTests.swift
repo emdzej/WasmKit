@@ -20,7 +20,8 @@
 
         /// Files this cannot run, by path, and why.
         static let unsupported: [String: String] = [
-            "values/trap-in-post-return.wast": "Component Model async: tasks, streams, futures and waitable sets",
+            // `ComponentAsyncTests` runs it, and the `async` directory, from the text format.
+            "values/trap-in-post-return.wast": noJSON,
             // `ComponentTests` runs all but `multiple-resources.wast` from the text format instead.
             "values/strings.wast": noJSON,
             "resources/multiple-resources.wast": noJSON,
@@ -30,7 +31,7 @@
         ]
         private static let noJSON = "wasm-tools cannot write the component values of assert_return to JSON"
 
-        /// Every file in the suite's directories but `async`, which needs Component Model async.
+        /// Every file in the suite's directories but `async`, which `ComponentAsyncTests` runs.
         static let files: [String] = ["names", "resources", "values", "wasm-tools", "wasmtime"].flatMap { directory in
             ((try? FileManager.default.contentsOfDirectory(atPath: testPath.appendingPathComponent(directory).path)) ?? [])
                 .filter { $0.hasSuffix(".wast") }

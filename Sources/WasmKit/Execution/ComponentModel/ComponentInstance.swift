@@ -298,43 +298,7 @@
         /// - Throws: A trap if the function invocation fails.
         @discardableResult
         public func invoke(_ arguments: [ComponentValue] = []) throws -> [ComponentValue] {
-            switch handle.implementation {
-            case .host(let implementation):
-                return try implementation(arguments)
-            case .lifted(let coreFunction, let canonOptions, let instance):
-                return try instance.enterCall { scope in
-                    try invokeLifted(
-                        arguments, coreFunction: coreFunction, canonOptions: canonOptions, instance: instance, scope: scope)
-                }
-            }
-        }
-
-        /// The spec's `canon_lift`, for a call made in `scope`.
-        private func invokeLifted(
-            _ arguments: [ComponentValue], coreFunction: InternalFunction, canonOptions: CanonOptions,
-            instance: ComponentInstanceState, scope: CallScope
-        ) throws -> [ComponentValue] {
-            var context = CanonicalABIContext(
-                types: CanonicalABITypes(space: handle.types), options: canonOptions, store: store,
-                instance: instance, scope: scope)
-            let type = handle.type
-
-            // 1. Lower the arguments into core values, or into memory if there are too many.
-            let coreArguments = try instance.withoutLeaving { try context.lowerArguments(arguments, of: type) }
-
-            // 2. Call the core function.
-            var stack = ExecutionStack(pool: store.executionStacks)
-            let coreResults = try coreFunction.invoke(coreArguments, store: store, stack: &stack)
-
-            // 3. Lift the results, from core values or through the pointer the callee returned.
-            let results = try context.liftResults(coreResults, of: type)
-
-            // 4. Let the callee free what the results pointed to.
-            if let postReturn = canonOptions.postReturn {
-                _ = try instance.withoutLeaving { try postReturn.invoke(coreResults, store: store, stack: &stack) }
-            }
-
-            return results
+            try invokeAsHost(arguments)
         }
 
         /// Invokes the component function with the given arguments.
@@ -360,16 +324,26 @@
         /// The string encoding to use
         var stringEncoding: ComponentStringEncoding
 
+        /// The `async` option.
+        var isAsync: Bool
+
+        /// The `callback` of an async lift.
+        var callback: InternalFunction?
+
         init(
             memory: InternalMemory? = nil,
             realloc: InternalFunction? = nil,
             postReturn: InternalFunction? = nil,
-            stringEncoding: ComponentStringEncoding = .utf8
+            stringEncoding: ComponentStringEncoding = .utf8,
+            isAsync: Bool = false,
+            callback: InternalFunction? = nil
         ) {
             self.memory = memory
             self.realloc = realloc
             self.postReturn = postReturn
             self.stringEncoding = stringEncoding
+            self.isAsync = isAsync
+            self.callback = callback
         }
     }
 

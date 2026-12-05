@@ -630,7 +630,7 @@
 
             let opcode = try stream.consumeAny()
             switch opcode {
-            case 0x40:  // functype
+            case 0x40, 0x43:  // functype, async functype
                 let params = try parseVector { p throws(WasmParserError) -> ComponentFuncType.Param in
                     let name = try p.stream.parseName()
                     let valType = try p.parseValType()
@@ -645,7 +645,7 @@
                     _ = try stream.consumeAny()
                     result = nil
                 }
-                return .function(ComponentFuncType(params: params, result: result))
+                return .function(ComponentFuncType(params: params, result: result, isAsync: opcode == 0x43))
 
             case 0x41:  // componenttype
                 let decls = try parseVector { p throws(WasmParserError) -> ComponentOrInstanceDecl in
@@ -900,9 +900,85 @@
                     return .resourceRep(typeIndex: typeIdx)
 
                 default:
-                    // Skip other canon builtins for now
-                    throw p.makeError(.malformedSectionID(kind))
+                    return try p.parseAsyncBuiltin(kind)
                 }
+            }
+        }
+
+        /// A `0x00` or `0x01` flag, such as `async?` or `cancel?`.
+        mutating func parseFlag() throws(WasmParserError) -> Bool {
+            switch try stream.consumeAny() {
+            case 0x00: return false
+            case 0x01: return true
+            case let byte: throw makeError(.malformedValueType(byte))
+            }
+        }
+
+        /// The canon built-ins of Component Model async and threads, after their opcode.
+        mutating func parseAsyncBuiltin(_ kind: UInt8) throws(WasmParserError) -> CanonicalDefinition {
+            guard let opcode = CanonOpcode(rawValue: kind) else {
+                throw makeError(.malformedSectionID(kind))
+            }
+            switch opcode {
+            case .lift, .lower, .resourceNew, .resourceDrop, .resourceRep:
+                throw makeError(.malformedSectionID(kind))
+            case .backpressureSet: return .backpressureSet
+            case .backpressureInc: return .backpressureInc
+            case .backpressureDec: return .backpressureDec
+            case .taskReturn:
+                // `resultlist`: `0x00 t` for one result, `0x01 0x00` for none.
+                let result: ComponentDefValType?
+                switch try stream.consumeAny() {
+                case 0x00: result = try parseValType()
+                case 0x01:
+                    guard try stream.consumeAny() == 0x00 else { throw makeError(.malformedSectionID(kind)) }
+                    result = nil
+                case let byte: throw makeError(.malformedValueType(byte))
+                }
+                return .taskReturn(result: result, options: try parseCanonicalOptions())
+            case .taskCancel: return .taskCancel
+            case .contextGetI32, .contextSetI32:
+                // Only `i32` contexts exist.
+                let type = try stream.consumeAny()
+                guard type == 0x7f else { throw makeError(.malformedValueType(type)) }
+                let index: UInt32 = try parseUnsigned()
+                return opcode == .contextGetI32 ? .contextGet(index: index) : .contextSet(index: index)
+            case .threadYield: return .threadYield(cancellable: try parseFlag())
+            case .subtaskCancel: return .subtaskCancel(isAsync: try parseFlag())
+            case .subtaskDrop: return .subtaskDrop
+            case .streamNew: return .streamNew(typeIndex: try parseUnsigned())
+            case .streamRead: return .streamRead(typeIndex: try parseUnsigned(), options: try parseCanonicalOptions())
+            case .streamWrite: return .streamWrite(typeIndex: try parseUnsigned(), options: try parseCanonicalOptions())
+            case .streamCancelRead: return .streamCancelRead(typeIndex: try parseUnsigned(), isAsync: try parseFlag())
+            case .streamCancelWrite: return .streamCancelWrite(typeIndex: try parseUnsigned(), isAsync: try parseFlag())
+            case .streamDropReadable: return .streamDropReadable(typeIndex: try parseUnsigned())
+            case .streamDropWritable: return .streamDropWritable(typeIndex: try parseUnsigned())
+            case .futureNew: return .futureNew(typeIndex: try parseUnsigned())
+            case .futureRead: return .futureRead(typeIndex: try parseUnsigned(), options: try parseCanonicalOptions())
+            case .futureWrite: return .futureWrite(typeIndex: try parseUnsigned(), options: try parseCanonicalOptions())
+            case .futureCancelRead: return .futureCancelRead(typeIndex: try parseUnsigned(), isAsync: try parseFlag())
+            case .futureCancelWrite: return .futureCancelWrite(typeIndex: try parseUnsigned(), isAsync: try parseFlag())
+            case .futureDropReadable: return .futureDropReadable(typeIndex: try parseUnsigned())
+            case .futureDropWritable: return .futureDropWritable(typeIndex: try parseUnsigned())
+            case .errorContextNew: return .errorContextNew(options: try parseCanonicalOptions())
+            case .errorContextDebugMessage: return .errorContextDebugMessage(options: try parseCanonicalOptions())
+            case .errorContextDrop: return .errorContextDrop
+            case .waitableSetNew: return .waitableSetNew
+            case .waitableSetWait:
+                return .waitableSetWait(cancellable: try parseFlag(), memoryIndex: try parseUnsigned())
+            case .waitableSetPoll:
+                return .waitableSetPoll(cancellable: try parseFlag(), memoryIndex: try parseUnsigned())
+            case .waitableSetDrop: return .waitableSetDrop
+            case .waitableJoin: return .waitableJoin
+            case .threadIndex: return .threadIndex
+            case .threadNewIndirect:
+                return .threadNewIndirect(typeIndex: try parseUnsigned(), tableIndex: try parseUnsigned())
+            case .threadSwitchTo: return .threadSwitchTo(cancellable: try parseFlag())
+            case .threadSuspend: return .threadSuspend(cancellable: try parseFlag())
+            case .threadResumeLater: return .threadResumeLater
+            case .threadYieldTo: return .threadYieldTo(cancellable: try parseFlag())
+            default:
+                throw makeError(.malformedSectionID(kind))
             }
         }
 

@@ -35,7 +35,7 @@
         /// A function lowered in the instance that lifts it traps when called, as wasmtime's
         /// `adapter.wast` expects: its caller is inside the instance it would enter.
         @Test func callingAFunctionLiftedAndLoweredInOneInstanceTraps() throws {
-            expectTrap("degenerate component adapter called") {
+            expectTrap("cannot enter component instance") {
                 _ = try instantiate(
                     """
                     (component
