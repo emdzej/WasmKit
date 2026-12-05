@@ -423,7 +423,6 @@ struct WatParser {
                 try parser.expect(.rightParen)
             }
         case "memory":
-            let WASM_PAGE_SIZE: Int = 65536
             func alignUp(_ offset: Int, to align: Int) -> Int {
                 let mask = align &- 1
                 return (offset &+ mask) & ~mask
@@ -435,14 +434,22 @@ struct WatParser {
             let isMemory64 = try expectAddressSpaceType()
             let type: MemoryType
             var data: DataSegmentDecl?
+            // `(memory (pagesize n) (data ...))`: the page size can only be given before inline data.
+            let inlinePageSizeLog2 = try pageSize()
             if try parser.takeParenBlockStart("data") {
                 let dataBytes = try dataString()
                 data = DataSegmentDecl(data: dataBytes)
                 // Align up to page size
-                let byteSize = alignUp(dataBytes.count, to: WASM_PAGE_SIZE)
-                let numberOfPages = byteSize / WASM_PAGE_SIZE
-                type = MemoryType(min: UInt64(numberOfPages), max: UInt64(numberOfPages), isMemory64: isMemory64, shared: false)
+                let pageSizeLog2 = inlinePageSizeLog2 ?? Limits.defaultPageSizeLog2
+                let pageSize = 1 << Int(pageSizeLog2)
+                let byteSize = alignUp(dataBytes.count, to: pageSize)
+                let numberOfPages = byteSize / pageSize
+                type = MemoryType(
+                    min: UInt64(numberOfPages), max: UInt64(numberOfPages), isMemory64: isMemory64, shared: false,
+                    pageSizeLog2: pageSizeLog2)
                 try parser.expect(.rightParen)
+            } else if inlinePageSizeLog2 != nil {
+                throw WatParserError("expected inline data after the page size", location: parser.lexer.location())
             } else {
                 type = try memoryType(isMemory64: isMemory64)
             }
@@ -721,7 +728,22 @@ struct WatParser {
     mutating func memoryType(isMemory64: Bool) throws(WatParserError) -> MemoryType {
         let limits = try limits(isMemory64: isMemory64)
         let shared = try parser.takeKeyword("shared")
-        return Limits(min: limits.min, max: limits.max, isMemory64: limits.isMemory64, shared: shared)
+        let pageSizeLog2 = try pageSize() ?? Limits.defaultPageSizeLog2
+        return Limits(min: limits.min, max: limits.max, isMemory64: limits.isMemory64, shared: shared, pageSizeLog2: pageSizeLog2)
+    }
+
+    /// `(pagesize n)`, of the custom page sizes proposal, as the base 2 logarithm of `n`. A page
+    /// size that is not a power of two is malformed; one that is, but is neither 1 nor 65536,
+    /// is left for validation to reject.
+    mutating func pageSize() throws(WatParserError) -> UInt8? {
+        guard try parser.takeParenBlockStart("pagesize") else { return nil }
+        let location = parser.lexer.location()
+        let size = try parser.expectUnsignedInt(UInt64.self)
+        guard size != 0, size & (size - 1) == 0 else {
+            throw WatParserError("invalid custom page size", location: location)
+        }
+        try parser.expect(.rightParen)
+        return UInt8(size.trailingZeroBitCount)
     }
 
     /// globaltype ::= t:valtype | '(' 'mut' t:valtype ')'

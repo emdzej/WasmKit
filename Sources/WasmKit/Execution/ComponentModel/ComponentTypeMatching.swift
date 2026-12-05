@@ -529,6 +529,9 @@
                 guard subType.shared == supType.shared, subType.isMemory64 == supType.isMemory64 else {
                     return "the memories differ in whether they are shared or 64-bit"
                 }
+                guard subType.pageSizeLog2 == supType.pageSizeLog2 else {
+                    return "expected pages of \(supType.pageSize) bytes, found pages of \(subType.pageSize)"
+                }
                 return limitsMismatch(subMin: subType.min, subMax: subType.max, supMin: supType.min, supMax: supType.max)
             case (.global(let subType), .global(let supType)):
                 guard subType.mutability != supType.mutability || subType.valueType != supType.valueType else { return nil }

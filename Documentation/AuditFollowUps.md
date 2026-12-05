@@ -45,6 +45,13 @@ wabt 1.0.42.
   `br_if` of a function the module defines. That decodes each function with a hint a second time,
   before translation does. The interpreter does not use the hints. The order of functions and
   offsets in the section is not checked, nor that the section comes before the code section.
+- **Custom page sizes:** behind `WasmFeatureSet.customPageSizes`, as the core testsuite has the
+  limits flag it uses be malformed. A memory's page size is `Limits.pageSizeLog2`, 16 unless the
+  memory has 1-byte pages. Such a memory is never backed by `MprotectLinearMemory`, which commits
+  whole host pages, but allocated whole, so its bounds stay exact. A shared memory of 1-byte pages
+  is refused (`sharedMemoryWithCustomPageSize`): its accesses are bounded by guard pages, which
+  cannot end in the middle of a host page. `WasmFeatureSet.Feature` has a new case, which breaks
+  an exhaustive `switch` over it.
 - **Nesting limits:** components may nest 32 deep (`maxComponentNestingDepth` in
   `ParsedComponentBuilder.swift`), and instantiations 32 deep (`maxInstantiationDepth` in
   `ComponentLoader.swift`), which nesting does not bound: a component can instantiate one defined

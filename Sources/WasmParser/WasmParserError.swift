@@ -189,6 +189,9 @@ extension WasmParserError.Message {
     static let sectionOutOfOrder = Self("Sections in the module are out of order")
 
     @usableFromInline
+    static let invalidCustomPageSize = Self("invalid custom page size")
+
+    @usableFromInline
     static func malformedLimit(_ byte: UInt8) -> Self {
         Self("Malformed limit: \(byte)")
     }

@@ -137,6 +137,14 @@ extension WasmKitError.Message {
         Self("memory64 feature is required for 64-bit memories")
     }
 
+    static func invalidCustomPageSize(log2: UInt8) -> Self {
+        Self("invalid custom page size: 2^\(log2) bytes, as a page is 1 byte or 64 KiB")
+    }
+
+    static var customPageSizesFeatureRequired: Self {
+        Self("custom page sizes feature is required for a page size other than 64 KiB")
+    }
+
     static func sizeMinimumExceeded(max: UInt64) -> Self {
         Self("size minimum must not be greater than \(max)")
     }

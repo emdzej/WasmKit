@@ -298,7 +298,7 @@ extension Execution {
         let memory = currentInstance(sp: sp).memories[Int(immediate.memoryIndex)]
 
         memory.withValue { memory in
-            let pageCount = memory.byteCount / MemoryEntity.pageSize
+            let pageCount = memory.pageCount
             let value: Value = memory.limit.isMemory64 ? .i64(UInt64(pageCount)) : .i32(UInt32(pageCount))
             sp[immediate.result] = UntypedValue(value)
         }
@@ -318,7 +318,7 @@ extension Execution {
                 sp[immediate.result] = UntypedValue(isMemory64 ? .i64(UInt64(bitPattern: -1)) : .i32(UInt32(bitPattern: -1)))
                 return
             }
-            let (growthBytes, growthOverflow) = pageCount.multipliedReportingOverflow(by: UInt64(MemoryEntity.pageSize))
+            let (growthBytes, growthOverflow) = pageCount.multipliedReportingOverflow(by: UInt64(memory.pageSize))
             // A growth the limits refuse does no work and costs nothing, so it must not suspend for fuel.
             if !memory.refusesGrowth(by: delta) {
                 try reserveBytesCopied(growthOverflow ? .max : growthBytes, sp: sp, pc: pc, for: Instruction.MemoryGrowOperand.self)

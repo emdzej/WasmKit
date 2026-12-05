@@ -475,11 +475,18 @@ extension Limits: WasmEncodable {
         if isMemory64 {
             flags |= 0b0100
         }
+        let hasCustomPageSize = pageSizeLog2 != Limits.defaultPageSizeLog2
+        if hasCustomPageSize {
+            flags |= 0b1000
+        }
 
         encoder.output.append(UInt8(flags))
         encoder.writeUnsignedLEB128(min)
         if let max = max {
             encoder.writeUnsignedLEB128(max)
+        }
+        if hasCustomPageSize {
+            encoder.writeUnsignedLEB128(UInt32(pageSizeLog2))
         }
     }
 }

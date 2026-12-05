@@ -127,6 +127,7 @@ Proposals are grouped by their [phase](https://github.com/WebAssembly/meetings/b
 
 | Proposal | Status | WasmKit version |
 |----------|--------|-----------------|
+| [Custom Page Sizes](https://github.com/WebAssembly/custom-page-sizes) | ✅ Implemented (not for shared memories) | Unreleased |
 | [Wide Arithmetic](https://github.com/WebAssembly/wide-arithmetic) | ✅ Implemented | Unreleased |
 
 #### Phase 1 - Feature Proposal (CG)

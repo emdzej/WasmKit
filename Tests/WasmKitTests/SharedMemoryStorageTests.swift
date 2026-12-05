@@ -12,8 +12,8 @@ import WAT
         convenience init(memoryType: MemoryType, engineConfiguration: EngineConfiguration) throws(Trap) {
             let maxPages = memoryType.max ?? UInt64(MemoryEntity.maxPageCount(isMemory64: memoryType.isMemory64))
             try self.init(
-                initialBytes: Int(memoryType.min) * MemoryEntity.pageSize,
-                maxBytes: Int(clamping: maxPages) * MemoryEntity.pageSize,
+                initialBytes: Int(memoryType.min) * MemoryEntity.defaultPageSize,
+                maxBytes: Int(clamping: maxPages) * MemoryEntity.defaultPageSize,
                 isMemory64: memoryType.isMemory64,
                 engineConfiguration: engineConfiguration
             )

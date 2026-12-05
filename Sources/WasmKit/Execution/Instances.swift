@@ -589,14 +589,19 @@ public struct Table: Equatable {
 }
 
 struct MemoryEntity: ~Copyable {
-    static let pageSize = 64 * 1024
+    /// The page size of core WebAssembly. A memory's own is ``pageSize``, which the custom page
+    /// sizes proposal lets be 1 byte.
+    static let defaultPageSize = 64 * 1024
 
-    static func maxPageCount(isMemory64: Bool) -> UInt64 {
+    static func maxPageCount(isMemory64: Bool, pageSizeLog2: UInt8 = Limits.defaultPageSizeLog2) -> UInt64 {
         // The pages that fit in the 32- or 64-bit address space. Shift in the
         // UInt64 domain: `1 << 32` would be evaluated as `Int`, which is 32 bits
         // wide on targets like riscv32, wrapping to zero and rejecting every guest
         // that declares a memory.
-        (UInt64(1) << (isMemory64 ? 48 : 16))
+        let addressBits: UInt64 = isMemory64 ? 64 : 32
+        let pageBits = UInt64(pageSizeLog2)
+        // 2^64 one-byte pages do not fit in a `UInt64`; all of them but the last do.
+        return addressBits - pageBits >= 64 ? .max : UInt64(1) << (addressBits - pageBits)
     }
 
     private struct MallocStorage {
@@ -659,9 +664,13 @@ struct MemoryEntity: ~Copyable {
             maxBytes: Int,
             isMemory64: Bool,
             isShared: Bool,
+            hasDefaultPageSize: Bool,
             engineConfiguration: EngineConfiguration
         ) throws(Trap) {
             if isShared {
+                // A shared memory's accesses are bounded by guard pages, at the granularity of
+                // the host's pages, so they cannot bound one of a size in bytes.
+                guard hasDefaultPageSize else { throw Trap(.sharedMemoryWithCustomPageSize) }
                 #if (os(macOS) || os(Linux)) && !$Embedded
                     self = .shared(try SharedMemoryStorage(initialBytes: initialBytes, maxBytes: maxBytes, isMemory64: isMemory64, engineConfiguration: engineConfiguration))
                     return
@@ -671,7 +680,9 @@ struct MemoryEntity: ~Copyable {
             }
 
             #if (os(macOS) || os(Linux)) && !$Embedded
-                if !isMemory64, engineConfiguration.memoryBoundsChecking == .mprotect {
+                // `mprotect` commits whole host pages, so a memory of 1-byte pages, which may end
+                // anywhere, is allocated whole instead.
+                if !isMemory64, hasDefaultPageSize, engineConfiguration.memoryBoundsChecking == .mprotect {
                     let reservationSize = MprotectLinearMemory.wasm32ReservationSize(offsetGuardSize: engineConfiguration.memoryOffsetGuardSize)
                     do {
                         self = .mprotect(try MprotectLinearMemory(committedSize: initialBytes, reservationSize: reservationSize))
@@ -768,17 +779,17 @@ struct MemoryEntity: ~Copyable {
         /// Grows by `pageCount` pages and returns the old page count, or -1 if rejected
         /// (over the maximum or the resource limit). Shared memory serializes its own
         /// bounds/limiter/commit atomically; the single-threaded backings check then commit.
-        mutating func grow(by pageCount: Int, maxPageCount: UInt64, resourceLimiter: any ResourceLimiter) throws -> Int {
+        mutating func grow(by pageCount: Int, pageSize: Int, maxPageCount: UInt64, resourceLimiter: any ResourceLimiter) throws -> Int {
             switch self {
             #if (os(macOS) || os(Linux)) && !$Embedded
                 case .mprotect(var memory):
-                    guard let target = try Self.checkGrow(currentBytes: memory.committedSize, by: pageCount, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
+                    guard let target = try Self.checkGrow(currentBytes: memory.committedSize, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
                     try memory.grow(to: target.newByteCount)
                     self = .mprotect(memory)
                     return target.oldPages
             #endif
             case .malloc(var buffer):
-                guard let target = try Self.checkGrow(currentBytes: buffer.byteCount, by: pageCount, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
+                guard let target = try Self.checkGrow(currentBytes: buffer.byteCount, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
                 try buffer.grow(to: target.newByteCount)
                 self = .malloc(buffer)
                 return target.oldPages
@@ -792,14 +803,14 @@ struct MemoryEntity: ~Copyable {
         /// Bounds + resource-limit check shared by the single-threaded backings. Returns the
         /// old page count and the target byte size, or `nil` if the grow is rejected.
         private static func checkGrow(
-            currentBytes: Int, by pageCount: Int, maxPageCount: UInt64, resourceLimiter: any ResourceLimiter
+            currentBytes: Int, by pageCount: Int, pageSize: Int, maxPageCount: UInt64, resourceLimiter: any ResourceLimiter
         ) throws -> (oldPages: Int, newByteCount: Int)? {
-            let oldPages = currentBytes / MemoryEntity.pageSize
+            let oldPages = currentBytes / pageSize
             // `maxPageCount` is `UInt64.max` for a memory64, so neither the page
             // total nor its byte count is bounded by the check below on its own.
             let (newPageCount, pageOverflow) = oldPages.addingReportingOverflow(pageCount)
             guard !pageOverflow, newPageCount <= maxPageCount else { return nil }
-            let (newByteCount, byteOverflow) = newPageCount.multipliedReportingOverflow(by: MemoryEntity.pageSize)
+            let (newByteCount, byteOverflow) = newPageCount.multipliedReportingOverflow(by: pageSize)
             guard !byteOverflow else { return nil }
             guard try resourceLimiter.limitMemoryGrowth(to: newByteCount) else { return nil }
             return (oldPages, newByteCount)
@@ -824,6 +835,10 @@ struct MemoryEntity: ~Copyable {
     private var storage: Storage
     let maxPageCount: UInt64
     let limit: Limits
+    /// The size of a page of this memory in bytes.
+    var pageSize: Int { Int(truncatingIfNeeded: limit.pageSize) }
+    /// How many pages the memory has.
+    var pageCount: Int { byteCount / pageSize }
 
     /// The shared backing's `atomic.wait`/`notify` parking lot, or nil if not shared.
     var sharedParkingLot: AtomicParkingLot? {
@@ -836,7 +851,8 @@ struct MemoryEntity: ~Copyable {
     init(_ memoryType: MemoryType, engineConfiguration: EngineConfiguration, resourceLimiter: any ResourceLimiter) throws {
         // A memory64 minimum can name more pages than `Int` can hold bytes for, so
         // the byte count has to be computed before it can be range-checked.
-        let (initialBytes, initialOverflow) = Int(clamping: memoryType.min).multipliedReportingOverflow(by: Self.pageSize)
+        let pageSize = Int(truncatingIfNeeded: memoryType.pageSize)
+        let (initialBytes, initialOverflow) = Int(clamping: memoryType.min).multipliedReportingOverflow(by: pageSize)
         guard !initialOverflow else {
             throw Trap(.initialMemorySizeExceedsLimit(byteSize: Int.max))
         }
@@ -844,17 +860,18 @@ struct MemoryEntity: ~Copyable {
             throw Trap(.initialMemorySizeExceedsLimit(byteSize: initialBytes))
         }
 
-        let defaultMaxPageCount = Self.maxPageCount(isMemory64: memoryType.isMemory64)
+        let defaultMaxPageCount = Self.maxPageCount(isMemory64: memoryType.isMemory64, pageSizeLog2: memoryType.pageSizeLog2)
         let maxPages = memoryType.max ?? defaultMaxPageCount
         // Clamp an overflowing maximum rather than failing; the real cap is enforced at grow.
-        let (product, overflow) = Int(clamping: maxPages).multipliedReportingOverflow(by: Self.pageSize)
-        let maxBytes = overflow ? (Int.max / Self.pageSize) * Self.pageSize : product
+        let (product, overflow) = Int(clamping: maxPages).multipliedReportingOverflow(by: pageSize)
+        let maxBytes = overflow ? (Int.max / pageSize) * pageSize : product
 
         self.storage = try Storage(
             initialBytes: initialBytes,
             maxBytes: maxBytes,
             isMemory64: memoryType.isMemory64,
             isShared: memoryType.shared,
+            hasDefaultPageSize: memoryType.pageSizeLog2 == Limits.defaultPageSizeLog2,
             engineConfiguration: engineConfiguration
         )
 
@@ -867,7 +884,7 @@ struct MemoryEntity: ~Copyable {
         init(_ memoryType: MemoryType, sharedStorage: SharedMemoryStorage) {
             precondition(memoryType.shared)
             self.storage = .shared(sharedStorage)
-            self.maxPageCount = memoryType.max ?? Self.maxPageCount(isMemory64: memoryType.isMemory64)
+            self.maxPageCount = memoryType.max ?? Self.maxPageCount(isMemory64: memoryType.isMemory64, pageSizeLog2: memoryType.pageSizeLog2)
             self.limit = memoryType
         }
     #endif
@@ -891,15 +908,15 @@ struct MemoryEntity: ~Copyable {
     /// Whether the memory's limits refuse growing it by `pageCount` pages, which ``grow(by:resourceLimiter:)``
     /// would report as -1 without asking the resource limiter.
     func refusesGrowth(by pageCount: Int) -> Bool {
-        let (newPageCount, pageOverflow) = (byteCount / MemoryEntity.pageSize).addingReportingOverflow(pageCount)
+        let (newPageCount, pageOverflow) = self.pageCount.addingReportingOverflow(pageCount)
         return pageOverflow || UInt64(newPageCount) > maxPageCount
-            || newPageCount.multipliedReportingOverflow(by: MemoryEntity.pageSize).overflow
+            || newPageCount.multipliedReportingOverflow(by: pageSize).overflow
     }
 
     /// > Note:
     /// <https://webassembly.github.io/spec/core/exec/modules.html#grow-mem>
     mutating func grow(by pageCount: Int, resourceLimiter: any ResourceLimiter) throws -> Value {
-        let oldPages = try storage.grow(by: pageCount, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter)
+        let oldPages = try storage.grow(by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter)
         guard oldPages >= 0 else {
             return limit.isMemory64 ? .i64((-1 as Int64).unsigned) : .i32((-1 as Int32).unsigned)
         }

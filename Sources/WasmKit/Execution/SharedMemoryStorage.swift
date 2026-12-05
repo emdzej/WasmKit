@@ -104,7 +104,7 @@
         /// lands while it is asked, it is asked again about the new target size.
         func grow(by deltaPages: Int, resourceLimiter: any ResourceLimiter) throws -> Int {
             guard deltaPages >= 0 else { return -1 }
-            let (deltaBytes, mulOverflow) = deltaPages.multipliedReportingOverflow(by: MemoryEntity.pageSize)
+            let (deltaBytes, mulOverflow) = deltaPages.multipliedReportingOverflow(by: MemoryEntity.defaultPageSize)
             guard !mulOverflow else { return -1 }
 
             while true {
@@ -123,7 +123,7 @@
                     // Publish the size only after committing pages, so a concurrent reader that
                     // observes it (acquire) sees pages that are already accessible.
                     currentByteCount.store(newBytes, ordering: .releasing)
-                    return oldBytes / MemoryEntity.pageSize
+                    return oldBytes / MemoryEntity.defaultPageSize
                 }
                 if let oldPages { return oldPages }
             }

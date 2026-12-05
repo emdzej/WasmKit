@@ -577,6 +577,12 @@ extension WASTRunContext {
             // WasmKit's own GC tests, which check what the proposal needs on its own.
             features.insert(.gc)
         }
+        if rootPath.hasSuffix("custom-page-sizes") {
+            // The proposal's tests copy between memories, and declare 64-bit ones.
+            features.insert(.customPageSizes)
+            features.insert(.multiMemory)
+            features.insert(.memory64)
+        }
         if rootPath.hasSuffix("fuel") {
             // A tail call is one of the ways a guest can run forever, so the fuel suite needs it.
             features.insert(.tailCall)

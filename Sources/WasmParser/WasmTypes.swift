@@ -140,13 +140,29 @@ public struct Limits: Equatable, Sendable {
     public var max: UInt64?
     public var isMemory64: Bool
     public var shared: Bool
+    /// The base 2 logarithm of a memory's page size: 16 for the 64 KiB pages of core
+    /// WebAssembly, and 0 for the 1-byte pages the custom page sizes proposal adds. Tables
+    /// keep the default.
+    ///
+    /// > Note: <https://github.com/WebAssembly/custom-page-sizes>
+    public var pageSizeLog2: UInt8
 
-    public init(min: UInt64, max: UInt64? = nil, isMemory64: Bool = false, shared: Bool = false) {
+    /// The page size of core WebAssembly, 64 KiB.
+    public static let defaultPageSizeLog2: UInt8 = 16
+
+    public init(
+        min: UInt64, max: UInt64? = nil, isMemory64: Bool = false, shared: Bool = false,
+        pageSizeLog2: UInt8 = Limits.defaultPageSizeLog2
+    ) {
         self.min = min
         self.max = max
         self.isMemory64 = isMemory64
         self.shared = shared
+        self.pageSizeLog2 = pageSizeLog2
     }
+
+    /// The size of a memory page in bytes.
+    public var pageSize: UInt64 { UInt64(1) << UInt64(pageSizeLog2) }
 }
 
 /// > Note:

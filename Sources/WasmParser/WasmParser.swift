@@ -166,6 +166,8 @@ public struct WasmFeatureSet: OptionSet, Sendable {
         case multiMemory
         /// The WebAssembly garbage collection proposal
         case gc
+        /// The WebAssembly custom page sizes proposal
+        case customPageSizes
 
         /// The bit this proposal occupies in a feature set. The values are part
         /// of the stored representation, so they must stay stable.
@@ -181,6 +183,7 @@ public struct WasmFeatureSet: OptionSet, Sendable {
             case .functionReferences: 6
             case .multiMemory: 7
             case .gc: 8
+            case .customPageSizes: 9
             }
         }
     }
@@ -218,6 +221,9 @@ public struct WasmFeatureSet: OptionSet, Sendable {
     /// The WebAssembly garbage collection proposal
     @_alwaysEmitIntoClient
     public static var gc: WasmFeatureSet { WasmFeatureSet(.gc) }
+    /// The WebAssembly custom page sizes proposal
+    @_alwaysEmitIntoClient
+    public static var customPageSizes: WasmFeatureSet { WasmFeatureSet(.customPageSizes) }
 
     /// The default feature set
     public static let `default`: WasmFeatureSet = [.referenceTypes, .exceptionHandling]
@@ -525,10 +531,11 @@ extension ByteStream {
     /// > Note:
     /// <https://webassembly.github.io/spec/core/binary/types.html#limits>
     @usableFromInline
-    mutating func parseLimits(features: WasmFeatureSet) throws(WasmParserError) -> Limits {
+    mutating func parseLimits(features: WasmFeatureSet, isMemory: Bool = false) throws(WasmParserError) -> Limits {
         let b = try consumeAny()
         let sharedMask: UInt8 = 0b0010
         let isMemory64Mask: UInt8 = 0b0100
+        let pageSizeMask: UInt8 = 0b1000
 
         let hasMax = b & 0b0001 != 0
         let shared = b & sharedMask != 0
@@ -540,6 +547,9 @@ extension ByteStream {
         }
         if features.contains(.memory64) {
             flagMask |= isMemory64Mask
+        }
+        if isMemory, features.contains(.customPageSizes) {
+            flagMask |= pageSizeMask
         }
         guard (b & ~flagMask) == 0 else {
             throw makeError(.malformedLimit(b))
@@ -559,13 +569,21 @@ extension ByteStream {
                 max = try UInt64(parseUnsigned(UInt32.self))
             }
         }
-        return Limits(min: min, max: max, isMemory64: isMemory64, shared: shared)
+        var pageSizeLog2 = Limits.defaultPageSizeLog2
+        if b & pageSizeMask != 0 {
+            // Validation accepts 0 and 16 only. A page size of 2^64 or more is too large to be
+            // one at all, and so malformed.
+            let log2 = try parseUnsigned(UInt32.self)
+            guard log2 < 64 else { throw makeError(.invalidCustomPageSize) }
+            pageSizeLog2 = UInt8(log2)
+        }
+        return Limits(min: min, max: max, isMemory64: isMemory64, shared: shared, pageSizeLog2: pageSizeLog2)
     }
 
     /// > Note:
     /// <https://webassembly.github.io/spec/core/binary/types.html#memory-types>
     mutating func parseMemoryType(features: WasmFeatureSet) throws(WasmParserError) -> MemoryType {
-        return try parseLimits(features: features)
+        return try parseLimits(features: features, isMemory: true)
     }
 
     /// > Note:
@@ -1155,7 +1173,7 @@ extension Parser {
     @usableFromInline
     mutating func parseMemorySection() throws(WasmParserError) -> [Memory] {
         let features = self.features
-        return try parseVector { (s) throws(WasmParserError) in try Memory(type: s.parseLimits(features: features)) }
+        return try parseVector { (s) throws(WasmParserError) in try Memory(type: s.parseMemoryType(features: features)) }
     }
 
     /// > Note:

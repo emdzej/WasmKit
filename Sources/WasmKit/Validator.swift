@@ -134,7 +134,16 @@ struct ModuleValidator {
             }
         }
 
-        let hardMax = MemoryEntity.maxPageCount(isMemory64: type.isMemory64)
+        if type.pageSizeLog2 != Limits.defaultPageSizeLog2 {
+            guard features.contains(.customPageSizes) else {
+                throw WasmKitError(message: .customPageSizesFeatureRequired)
+            }
+            guard type.pageSizeLog2 == 0 else {
+                throw WasmKitError(message: .invalidCustomPageSize(log2: type.pageSizeLog2))
+            }
+        }
+
+        let hardMax = MemoryEntity.maxPageCount(isMemory64: type.isMemory64, pageSizeLog2: type.pageSizeLog2)
 
         if type.min > hardMax {
             throw WasmKitError(message: .sizeMinimumExceeded(max: hardMax))

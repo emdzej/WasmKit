@@ -339,9 +339,13 @@ extension StoreAllocator {
                 guard memoryType.isMemory64 == limit.isMemory64 else {
                     throw WasmKitError(message: .incompatibleMemoryType(importEntry, actual: memoryType, expected: limit))
                 }
+                // Page sizes must be the same, as the limits count pages.
+                guard memoryType.pageSizeLog2 == limit.pageSizeLog2 else {
+                    throw WasmKitError(message: .incompatibleMemoryType(importEntry, actual: memoryType, expected: limit))
+                }
                 // Check limits compatibility: provided memory must satisfy imported memory type requirements.
                 // Note: The memory may have grown already, so compare against the current size.
-                let currentSizeInPages = UInt64(memory.withValue { $0.byteCount }) / UInt64(MemoryEntity.pageSize)
+                let currentSizeInPages = UInt64(memory.withValue { $0.pageCount })
                 guard currentSizeInPages >= memoryType.min else {
                     throw WasmKitError(message: .incompatibleMemoryType(importEntry, actual: memoryType, expected: limit))
                 }
