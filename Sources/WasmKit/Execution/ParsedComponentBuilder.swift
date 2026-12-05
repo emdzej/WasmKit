@@ -61,7 +61,12 @@
             try builder.process(payload)
         }
 
-        return try builder.build()
+        // The nested components are parsed before `build`, whose frame holds the whole
+        // component, so that only small frames are on the stack for each level of nesting:
+        // with the address sanitizer's larger frames, recursing through `build` overflowed a
+        // 512 KiB test-thread stack at about 20 levels.
+        let nested = try builder.parseNestedComponents()
+        return try builder.build(nestedComponents: nested)
     }
 
     // MARK: - Component Parse Error
@@ -225,7 +230,19 @@
         }
 
         /// Build the final `ParsedComponent` from accumulated state.
-        func build() throws -> ParsedComponent {
+        /// Parses the components nested in this one.
+        @inline(never)
+        func parseNestedComponents() throws -> [ParsedComponent] {
+            var nested: [ParsedComponent] = []
+            nested.reserveCapacity(components.count)
+            for componentBytes in components {
+                nested.append(try parseComponent(bytes: componentBytes, features: features, depth: depth + 1))
+            }
+            return nested
+        }
+
+        @inline(never)
+        func build(nestedComponents: [ParsedComponent]) throws -> ParsedComponent {
             var result = ParsedComponent()
 
             // Build core modules (without instantiation args - handled by coreInstanceDefs)
@@ -240,11 +257,7 @@
                 result.coreInstanceDefs.append(parsedDef)
             }
 
-            // Build nested components (recursively parse component bytes)
-            for componentBytes in components {
-                let nestedParsed = try parseComponent(bytes: componentBytes, features: features, depth: depth + 1)
-                result.nestedComponents.append(nestedParsed)
-            }
+            result.nestedComponents = nestedComponents
 
             // Build component instances
             for instanceInfo in componentInstances {
