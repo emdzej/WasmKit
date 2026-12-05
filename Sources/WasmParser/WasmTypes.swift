@@ -87,6 +87,9 @@ public struct Code: Sendable {
     @usableFromInline
     internal let features: WasmFeatureSet
 
+    /// Where the function body starts in the module, which is at its local declarations.
+    package var bodyStart: Int { self.bodyOffset }
+
     #if WasmDebuggingSupport
         package var originalAddress: Int { self.offset }
 

@@ -302,7 +302,7 @@ public enum WASTDirective {
                 return .moduleInstance(instance: instance?.value, module: module?.value)
             }
             return .module(try ModuleDirective.parse(wastParser: &wastParser))
-        case "assert_invalid":
+        case "assert_invalid", "assert_invalid_custom":
             try wastParser.parser.consume()
             let module = try wastParser.parens { wastParser throws(WatParserError) in try ModuleDirective.parse(wastParser: &wastParser) }
             let message = try wastParser.parser.expectString()

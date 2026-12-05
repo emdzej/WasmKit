@@ -574,7 +574,11 @@ extension WatParser.DataSegmentDecl {
 
 struct ExpressionEncoder: BinaryInstructionEncoder {
     typealias VisitorError = WatParserError
-    var binaryOffset: Int = 0
+    /// How far the encoded expression has got, which a branch hint is given relative to.
+    var binaryOffset: Int {
+        get { encoder.output.count }
+        set {}
+    }
     var encoder = Encoder()
     var hasDataSegmentInstruction: Bool = false
 
@@ -747,6 +751,12 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
     var tagSection: [UInt32] = []
     var hasDataSegmentInstruction = false
     var functionLabelNames: [[(Int, String)]] = []
+    // Branch hints by function index, which counts the imported functions first.
+    var branchHintsByFunction: [(function: Int, hints: [(offset: Int, hint: UInt8)])] = []
+    let importedFunctionCount = module.functionsMap.count(where: { decl in
+        if case .imported = decl.kind { return true }
+        return false
+    })
 
     // Implicit types are added to the type section in source order, so a tag's
     // type is resolved right before the first function defined after it.
@@ -784,6 +794,9 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
                 let parseResult = try function.parse(visitor: &exprEncoder, wat: &module, features: module.features)
                 functionSection.append(UInt32(parseResult.typeIndex))
                 functionLabelNames.append(parseResult.labelNames)
+                if !parseResult.branchHints.isEmpty {
+                    branchHintsByFunction.append((importedFunctionCount + functionSection.count - 1, parseResult.branchHints))
+                }
                 // TODO?
                 try exprEncoder.visitEnd()
                 encoder.writeUnsignedLEB128(UInt(exprEncoder.encoder.output.count))
@@ -913,6 +926,21 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
     encoder.section(id: 0x0C, placement: .datacount, customSections: cs) { encoder in
         if !module.data.isEmpty, hasDataSegmentInstruction {
             encoder.writeUnsignedLEB128(UInt32(module.data.count))
+        }
+    }
+
+    // The branch hints go before the code section, as the proposal says.
+    if !branchHintsByFunction.isEmpty {
+        encoder.section(id: 0) { encoder in
+            encoder.encode("metadata.code.branch_hint")
+            encoder.encodeVector(branchHintsByFunction) { entry, encoder in
+                encoder.writeUnsignedLEB128(UInt32(entry.function))
+                encoder.encodeVector(entry.hints) { hint, encoder in
+                    encoder.writeUnsignedLEB128(UInt32(hint.offset))
+                    encoder.writeUnsignedLEB128(UInt32(1))
+                    encoder.output.append(hint.hint)
+                }
+            }
         }
     }
 

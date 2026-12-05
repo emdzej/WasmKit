@@ -37,10 +37,13 @@ internal struct Parser {
         return (token, after)
     }
 
+    /// The branch hinting proposal's annotation, `(@metadata.code.branch_hint "\00")`.
+    static let branchHintAnnotation = "metadata.code.branch_hint"
+
     /// Annotation IDs the parser knows how to handle. Tokens with any other
     /// `.annotation(id, _)` kind are skipped transparently by `nextToken`, so
     /// callers never see them.
-    private static let recognizedAnnotations: Set<String> = ["custom", "name"]
+    private static let recognizedAnnotations: Set<String> = ["custom", "name", Parser.branchHintAnnotation]
 
     /// Fetch the next token from `lexer`, skipping past any annotations whose
     /// id isn't in `recognizedAnnotations`. Shared by `peek`-family methods
@@ -514,6 +517,25 @@ internal struct Parser {
             )
         }
         return name
+    }
+
+    /// Consumes a `(@metadata.code.branch_hint "\00")` annotation if present.
+    /// Returns the hint byte: 0 for a branch unlikely to be taken, 1 for one likely to be.
+    mutating func takeBranchHintAnnotation() throws(WatParserError) -> UInt8? {
+        guard let token = try peek(), case .annotation(id: Parser.branchHintAnnotation, body: let body) = token.kind else {
+            return nil
+        }
+        try consume()
+        let location = token.location(in: lexer)
+        var subParser = Parser(Lexer(parent: lexer, range: body))
+        let bytes = try subParser.expectStringBytes()
+        guard try subParser.peek() == nil else {
+            throw WatParserError("@metadata.code.branch_hint annotation: unexpected token", location: location)
+        }
+        guard bytes.count == 1, bytes[0] <= 1 else {
+            throw WatParserError("@metadata.code.branch_hint annotation: invalid hint", location: location)
+        }
+        return bytes[0]
     }
 
     mutating func skipParenBlock() throws(WatParserError) {

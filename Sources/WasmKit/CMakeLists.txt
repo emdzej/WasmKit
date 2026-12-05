@@ -1,4 +1,5 @@
 add_wasmkit_library(WasmKit
+  BranchHints.swift
   Engine.swift
   Imports.swift
   Module.swift

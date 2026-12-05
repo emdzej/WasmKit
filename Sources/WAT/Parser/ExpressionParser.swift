@@ -49,6 +49,18 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
     private(set) var collectedLabelNames: [(Int, String)] = []
     private var nextLabelIndex: Int = 0
 
+    /// Where the `@metadata.code.branch_hint` annotations took effect, in the order the visitor
+    /// saw their instructions: the visitor's offset when it reached the instruction, and the hint.
+    ///
+    /// A class, as a folded instruction's visit is deferred in a closure that cannot capture the
+    /// parser.
+    final class BranchHintLog {
+        var entries: [(offset: Int, hint: UInt8)] = []
+    }
+    let branchHintLog = BranchHintLog()
+    /// Whether a branch hint may appear, which is in a function body only.
+    private var allowsBranchHints = false
+
     init(
         type: WatParser.FunctionType,
         locals: [WatParser.LocalDecl],
@@ -59,6 +71,7 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
         self.parser = Parser(lexer)
         self.locals = try Self.computeLocals(type: type, locals: locals, typeMap: typeMap)
         self.features = features
+        self.allowsBranchHints = true
     }
 
     init(lexer: Lexer, features: WasmFeatureSet) {
@@ -311,18 +324,51 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
     /// Parse "(instr)" or "instr" and visit the instruction.
     /// - Returns: `true` if an instruction was parsed. Otherwise, `false`.
     mutating func instruction(visitor: inout Visitor, wat: inout Wat) throws(WatParserError) -> Bool {
-        if try nonFoldedInstruction(visitor: &visitor, wat: &wat) {
+        let hint = try takeBranchHint()
+        if try nonFoldedInstruction(visitor: &visitor, wat: &wat, hint: hint) {
             return true
         }
-        if try foldedInstruction(visitor: &visitor, wat: &wat) {
+        if try foldedInstruction(visitor: &visitor, wat: &wat, hint: hint) {
             return true
         }
+        guard hint == nil else { throw Self.hintWithoutInstruction(location: parser.lexer.location()) }
         return false
     }
 
+    private static func hintWithoutInstruction(location: Location) -> WatParserError {
+        WatParserError("@metadata.code.branch_hint annotation: no instruction follows", location: location)
+    }
+
+    /// Consumes the `@metadata.code.branch_hint` annotation before an instruction, if there is one.
+    private mutating func takeBranchHint() throws(WatParserError) -> UInt8? {
+        let location = parser.lexer.location()
+        guard let hint = try parser.takeBranchHintAnnotation() else { return nil }
+        guard allowsBranchHints else {
+            throw WatParserError("@metadata.code.branch_hint annotation: not in a function", location: location)
+        }
+        if try parser.takeBranchHintAnnotation() != nil {
+            throw WatParserError("@metadata.code.branch_hint annotation: duplicate annotation", location: location)
+        }
+        return hint
+    }
+
+    /// `visit`, noting the offset it is reached at when there is a hint.
+    private func hinted(
+        _ visit: @escaping (inout Visitor) throws(WatParserError) -> Void, _ hint: UInt8?
+    ) -> (inout Visitor) throws(WatParserError) -> Void {
+        guard let hint else { return visit }
+        let log = branchHintLog
+        return { visitor throws(WatParserError) in
+            log.entries.append((visitor.binaryOffset, hint))
+            try visit(&visitor)
+        }
+    }
+
     /// Parse an instruction without surrounding parentheses.
-    private mutating func nonFoldedInstruction(visitor: inout Visitor, wat: inout Wat) throws(WatParserError) -> Bool {
-        if try plainInstruction(visitor: &visitor, wat: &wat) {
+    private mutating func nonFoldedInstruction(
+        visitor: inout Visitor, wat: inout Wat, hint: UInt8?
+    ) throws(WatParserError) -> Bool {
+        if try plainInstruction(visitor: &visitor, wat: &wat, hint: hint) {
             return true
         }
         return false
@@ -332,21 +378,34 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
         let visit: ((inout Visitor, inout ExpressionParser) throws(WatParserError) -> Void)?
     }
 
-    private mutating func foldedInstruction(visitor: inout Visitor, wat: inout Wat) throws(WatParserError) -> Bool {
+    private mutating func foldedInstruction(
+        visitor: inout Visitor, wat: inout Wat, hint firstHint: UInt8? = nil
+    ) throws(WatParserError) -> Bool {
+        var firstHint = firstHint
+        if firstHint == nil {
+            firstHint = try takeBranchHint()
+        }
         guard try parser.peek(.leftParen) != nil else {
+            guard firstHint == nil else { throw Self.hintWithoutInstruction(location: parser.lexer.location()) }
             return false
         }
 
         var foldedStack: [Suspense] = []
         repeat {
+            var hint = firstHint
+            firstHint = nil
+            if hint == nil {
+                hint = try takeBranchHint()
+            }
             if try parser.take(.rightParen) {
+                guard hint == nil else { throw Self.hintWithoutInstruction(location: parser.lexer.location()) }
                 let suspense = foldedStack.popLast()
                 _ = try suspense?.visit?(&visitor, &self)
                 continue
             }
             try parser.expect(.leftParen)
             let keyword = try parser.expectKeyword()
-            let visit = try parseTextInstruction(keyword: keyword, wat: &wat)
+            let visit = hinted(try parseTextInstruction(keyword: keyword, wat: &wat), hint)
             let suspense: Suspense
             switch keyword {
             case "if":
@@ -473,12 +532,14 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
     }
 
     /// - Returns: `true` if a plain instruction was parsed.
-    private mutating func plainInstruction(visitor: inout Visitor, wat: inout Wat) throws(WatParserError) -> Bool {
+    private mutating func plainInstruction(
+        visitor: inout Visitor, wat: inout Wat, hint: UInt8?
+    ) throws(WatParserError) -> Bool {
         guard let keyword = try parser.peekKeyword() else {
             return false
         }
         try parser.consume()
-        let visit = try parseTextInstruction(keyword: keyword, wat: &wat)
+        let visit = hinted(try parseTextInstruction(keyword: keyword, wat: &wat), hint)
         _ = try visit(&visitor)
         return true
     }

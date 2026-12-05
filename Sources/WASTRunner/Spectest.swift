@@ -28,20 +28,12 @@ package struct SpectestDiscovery {
 
 /// What WasmKit cannot run yet in the spec testsuite, by path relative to its root.
 package enum UnsupportedSpectests {
-    private static let branchHinting = "needs branch hinting"
-
     /// Files with nothing WasmKit can run.
     package static let files: [String] = []
 
     /// Directives to skip in the other files, by the line they start on. Skipping a module also
     /// skips the directives that use it.
-    package static let directives: [String: [Int: String]] = [
-        "custom/branch_hint.wast": [
-            50: branchHinting,  // Two hints on one instruction, which must be malformed
-            67: branchHinting,  // A hint outside a function, which must be malformed
-            85: branchHinting,  // A hint on an instruction that is not a branch, which must be invalid
-        ],
-    ]
+    package static let directives: [String: [Int: String]] = [:]
 
     /// Every file that `files` or `directives` names.
     package static var affectedFiles: [String] { files + directives.keys }

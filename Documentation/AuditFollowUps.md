@@ -38,6 +38,13 @@ wabt 1.0.42.
     hierarchies share their values: see `GCBits`.
   - Embedded Swift builds of the collector (`ManagedBuffer`, `isKnownUniquelyReferenced`) are only
     checked by CI.
+- **Branch hints:** the text format's `@metadata.code.branch_hint` is encoded as the
+  `metadata.code.branch_hint` section before the code section, with offsets from the start of the
+  function body (its locals), as wasm-tools writes it. A module's section is checked when it is
+  parsed (`Sources/WasmKit/BranchHints.swift`): each hint must be one byte, 0 or 1, on an `if` or
+  `br_if` of a function the module defines. That decodes each function with a hint a second time,
+  before translation does. The interpreter does not use the hints. The order of functions and
+  offsets in the section is not checked, nor that the section comes before the code section.
 - **Nesting limits:** components may nest 32 deep (`maxComponentNestingDepth` in
   `ParsedComponentBuilder.swift`), and instantiations 32 deep (`maxInstantiationDepth` in
   `ComponentLoader.swift`), which nesting does not bound: a component can instantiate one defined

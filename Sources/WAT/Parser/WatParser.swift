@@ -144,12 +144,13 @@ struct WatParser {
         /// Parse the function and call corresponding visit methods of the given visitor
         /// This method may modify TypesMap of the given WATModule
         ///
-        /// - Returns: Tuple of (type index, collected label names for name section)
+        /// - Returns: Tuple of (type index, collected label names for name section, branch hints
+        ///   as the offset of the instruction in the visitor's output and the hint)
         func parse<V: InstructionVisitor>(
             visitor: inout V,
             wat: inout Wat,
             features: WasmFeatureSet
-        ) throws(WatParserError) -> (typeIndex: Int, labelNames: [(Int, String)])
+        ) throws(WatParserError) -> (typeIndex: Int, labelNames: [(Int, String)], branchHints: [(offset: Int, hint: UInt8)])
         where V.VisitorError == WatParserError {
             guard case .definition(let locals, let body) = kind else {
                 fatalError("Imported functions cannot be parsed")
@@ -164,7 +165,7 @@ struct WatParser {
             guard try parser.parser.isEndOfParen() else {
                 throw WatParserError("unexpected token", location: parser.parser.lexer.location())
             }
-            return (typeIndex, parser.collectedLabelNames)
+            return (typeIndex, parser.collectedLabelNames, parser.branchHintLog.entries)
         }
     }
 

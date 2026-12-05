@@ -531,6 +531,68 @@ struct EncoderTests {
         }
     #endif
 
+    /// The bytes are what wasm-tools 1.244 writes for this module: offsets are from the start of
+    /// the function body, which is at its locals.
+    @Test
+    func encodeBranchHints() throws {
+        let bytes = try wat2wasm(
+            """
+            (module
+              (func $f (param i32) (local i32 i64)
+                local.get 0
+                (@metadata.code.branch_hint "\\01") if
+                  nop
+                end
+                local.get 0
+                (@metadata.code.branch_hint "\\00") br_if 0
+              )
+            )
+            """
+        )
+        let section: [UInt8] =
+            [0x19] + Array("metadata.code.branch_hint".utf8)
+            + [0x01, 0x00, 0x02, 0x07, 0x01, 0x01, 0x0d, 0x01, 0x00]
+        let expected: [UInt8] = [0x00, UInt8(section.count)] + section
+        let codeSection = try #require(bytes.firstRange(of: [0x0a, 0x12]))
+        #expect(Array(bytes[(codeSection.lowerBound - expected.count)..<codeSection.lowerBound]) == expected)
+    }
+
+    @Test
+    func encodeBranchHintsByFunctionIndex() throws {
+        // The function index counts the import, and a function without a hint has no entry.
+        let bytes = try wat2wasm(
+            """
+            (module
+              (import "env" "f" (func))
+              (func)
+              (func (param i32) local.get 0 (@metadata.code.branch_hint "\\01") (if (then)))
+            )
+            """
+        )
+        var parser = WasmParser.Parser(bytes: bytes)
+        while let payload = try parser.parseNext() {
+            guard case .customSection(let section) = payload, section.name == "metadata.code.branch_hint" else { continue }
+            // One function, number 2, with one hint at offset 3 (the locals, then `local.get 0`).
+            #expect(Array(section.bytes) == [0x01, 0x02, 0x01, 0x03, 0x01, 0x01])
+            return
+        }
+        Issue.record("no branch hint section")
+    }
+
+    @Test
+    func rejectBranchHintsInWrongPlaces() {
+        for source in [
+            // Not before an instruction
+            #"(module (func (@metadata.code.branch_hint "\00")))"#,
+            // A hint other than 0 and 1
+            #"(module (func i32.const 0 (@metadata.code.branch_hint "\02") if end))"#,
+            // In a constant expression
+            #"(module (global i32 (@metadata.code.branch_hint "\00") (i32.const 0)))"#,
+        ] {
+            #expect(throws: (any Error).self, "\(source)") { try wat2wasm(source) }
+        }
+    }
+
     @Test
     func encodeNameSection() throws {
         let bytes = try wat2wasm(
