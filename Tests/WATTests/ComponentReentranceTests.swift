@@ -6,7 +6,7 @@
     import WasmTools
 
     /// The spec's checks on entering and leaving a component instance, and dropping a resource
-    /// from the host. Built with wasm-tools, as the text format encoder here has no resources.
+    /// from the host. Built with wasm-tools.
     @Suite(.enabled(if: FileManager.default.fileExists(atPath: defaultWasmToolsPath)))
     struct ComponentReentranceTests {
         let store = Store(engine: Engine())
@@ -30,6 +30,37 @@
         func u32(_ results: [ComponentValue]) -> UInt32? {
             guard results.count == 1, case .u32(let value) = results[0] else { return nil }
             return value
+        }
+
+        /// A function lowered in the instance that lifts it traps when called, as wasmtime's
+        /// `adapter.wast` expects: its caller is inside the instance it would enter.
+        @Test func callingAFunctionLiftedAndLoweredInOneInstanceTraps() throws {
+            expectTrap("degenerate component adapter called") {
+                _ = try instantiate(
+                    """
+                    (component
+                      (core module $m (func (export "")))
+                      (core instance $m (instantiate $m))
+                      (func $f1 (canon lift (core func $m "")))
+                      (core func $f2 (canon lower (func $f1)))
+                      (core module $m2
+                        (import "" "" (func $f))
+                        (func $start call $f)
+                        (start $start))
+                      (core instance (instantiate $m2 (with "" (instance (export "" (func $f2))))))
+                    )
+                    """)
+            }
+            // Lowering it without calling it is fine.
+            _ = try instantiate(
+                """
+                (component
+                  (core module $m (func (export "")))
+                  (core instance $m (instantiate $m))
+                  (func $f1 (canon lift (core func $m "")))
+                  (core func $f2 (canon lower (func $f1)))
+                )
+                """)
         }
 
         /// A host function a component calls cannot call back into that component.

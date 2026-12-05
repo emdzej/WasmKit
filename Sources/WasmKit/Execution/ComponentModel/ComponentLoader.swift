@@ -1804,8 +1804,19 @@
             let store = self.store
             let instance = context.state
             let callsComponent: Bool
-            if case .lifted = componentFunction.handle.implementation { callsComponent = true } else { callsComponent = false }
-            let wrappedFunction = Function(store: store, type: coreFuncType) { [componentFunction] _, coreArgs in
+            // A function lowered in the instance that lifts it would enter the instance it is
+            // called from: calling it traps, as in wasmtime, which calls it a degenerate adapter.
+            var isDegenerate = false
+            if case .lifted(_, _, let liftingInstance) = componentFunction.handle.implementation {
+                callsComponent = true
+                isDegenerate = liftingInstance === instance
+            } else {
+                callsComponent = false
+            }
+            let wrappedFunction = Function(store: store, type: coreFuncType) { [componentFunction, isDegenerate] _, coreArgs in
+                guard !isDegenerate else {
+                    throw CanonicalABIError(description: "degenerate component adapter called")
+                }
                 try instance.checkMayLeave()
                 var abi = CanonicalABIContext(types: types, options: options, store: store, instance: instance)
                 abi.callsComponent = callsComponent

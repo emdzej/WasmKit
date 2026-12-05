@@ -71,11 +71,22 @@ wabt 1.0.42.
   before it in an enclosing component. Both recurse; in a debug build a 512 KiB test-thread stack
   overflowed at 40 to 60 levels of nesting, and at 50 to 70 instantiations. Real components go a
   handful deep, so the limits stay rather than the recursion becoming iterative.
+- **Degenerate adapters:** a core function lowered from a function the same component instance
+  lifts traps when called, "degenerate component adapter called", as in wasmtime, whose
+  `adapter.wast` expects it (`processCanonLower` in `ComponentLoader.swift`). The spec only
+  traps on reentering an instance a task is running in; this call can come from a start
+  function, which runs in no task.
 - **Component test coverage:** `ComponentResourceTests.suite` runs every file in
   `Vendor/component-model/test` but `async` from the binaries wasm-tools encodes, apart from
   those its `unsupported` list gives a reason for: Component Model async, and files whose
-  `assert_return` values wasm-tools cannot write to JSON. `Tests/WATTests/ComponentTests.swift`
-  checks the text format encoder here against wasm-tools on a subset: 30 of the suite's 209
-  components encode to the same bytes. Most of the rest do not parse, as the WAT parser has no
-  syntax for resources, for `component`, `type` and `core module` imports, or for instance type
-  exports other than types, and skips function imports' types.
+  `assert_return` values wasm-tools cannot write to JSON.
+- **Component text format:** parsed, expanded, resolved and encoded as `wast` 244 does
+  (`Sources/WAT/Component`), so that every component of the suite, `async` included, encodes to
+  the bytes wasm-tools 1.244 writes, name section included (`ComponentTextFormatTests`), and the
+  suite's malformed text is rejected, with wast's messages but one. Two differences from wast:
+  the core modules of a component are parsed by the WAT parser here, which writes an element
+  segment's table index whenever the segment names its table, as wasm-tools does, but writes
+  the rest of a module as wabt does; and a core type of a component may only be a function or
+  module type, not a GC type or a `rec` group. Components, types and value types nest at most
+  100 parens deep, as in wast; each phase handles nested components in a small stack frame of
+  its own, so that the deepest still fit the 512 KiB stack of a test thread in a debug build.

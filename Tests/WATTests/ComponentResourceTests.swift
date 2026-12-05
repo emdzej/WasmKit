@@ -5,9 +5,10 @@
     import WasmKit
     import WasmTools
 
-    /// Runs the component model test suite against the binaries wasm-tools encodes from it, as
-    /// `ComponentTests` cannot for most files: the text format encoder here has no syntax for
-    /// resources, and differs from wasm-tools' in the bytes it writes for much else.
+    /// Runs the component model test suite against the binaries wasm-tools encodes from it,
+    /// whose JSON form of the script gives the directives' values. Each file's components are
+    /// also encoded here from the text format, and compared with wasm-tools' bytes
+    /// (`ComponentTextFormatTests`).
     @Suite
     struct ComponentResourceTests {
         static let testPath = ComponentTests.vendorPath.appendingPathComponent("component-model/test")
@@ -175,9 +176,9 @@
 
         private func run(_ path: String, instantiate: Instantiation) throws {
             let url = Self.testPath.appendingPathComponent(path)
-            let (json, files) = try wast2json(
-                wastContent: Array(try String(contentsOf: url, encoding: .utf8).utf8),
-                wastFileName: url.lastPathComponent)
+            let source = try String(contentsOf: url, encoding: .utf8)
+            let (json, files) = try wast2json(wastContent: Array(source.utf8), wastFileName: url.lastPathComponent)
+            try ComponentTextFormatTests.check(path, source: source, commands: json.commands, files: files)
 
             let store = Store(engine: Engine())
             let loader = ComponentLoader(store: store)

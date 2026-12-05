@@ -120,6 +120,10 @@ public enum ModuleName: Equatable {
 public struct Wat {
     /// The module name from `(module $name ...)` or `(module (@name "...") ...)`.
     var id: ModuleName? = nil
+    /// Whether an element segment that names its table has the table index written, as
+    /// `wasm-tools` writes it, even for table 0 (which wabt leaves implicit). Set for the core
+    /// modules of a component, whose encoding is that of `wasm-tools`.
+    var writesNamedElementTables = false
     var types: TypesMap
     let functionsMap: NameMapping<WatParser.FunctionDecl>
     let tablesMap: NameMapping<WatParser.TableDecl>

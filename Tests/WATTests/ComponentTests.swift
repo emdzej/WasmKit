@@ -161,7 +161,7 @@
                             skippedAssertTraps += 1
                         }
 
-                    case .assertInvalid, .assertMalformed, .register, .invoke:
+                    case .assertInvalid, .assertMalformed, .assertUnlinkable, .componentInstance, .register, .invoke:
                         // TODO: Not implemented yet
                         // TODO: .assertInvalid, .assertMalformed, .register, .invoke commands not implemented yet
                         continue

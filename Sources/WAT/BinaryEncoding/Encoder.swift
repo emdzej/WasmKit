@@ -331,7 +331,7 @@ extension WAT.WatParser.ElementDecl {
             } else {
                 index = nil
             }
-            if type != implicitType || (index != nil && index != 0) {
+            if type != implicitType || (index != nil && (index != 0 || wat.writesNamedElementTables)) {
                 // has index
                 flags |= 0b0010
                 tableIndex = UInt32(index ?? 0)

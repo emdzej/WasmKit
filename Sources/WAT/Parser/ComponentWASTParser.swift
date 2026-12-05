@@ -28,6 +28,14 @@
         /// Example: (assert_trap (invoke "func") "trap message")
         case assertTrap(execute: ComponentWASTExecute, message: String)
 
+        /// Assert that a component cannot be linked: an import has no match
+        /// Example: (assert_unlinkable (component ...) "error message")
+        case assertUnlinkable(component: ComponentDirective, message: String)
+
+        /// Instantiate a component defined with `(component definition ...)`
+        /// Example: (component instance $instance $definition)
+        case componentInstance(instance: String?, definition: String?)
+
         /// Register a component with a name for later use
         /// Example: (register "name" $id)
         case register(name: String, componentId: String?)
@@ -45,6 +53,8 @@
         public let id: String?
         /// The location of the component in the source
         public let location: Location
+        /// Whether the component is only defined, by `(component definition ...)`, not instantiated
+        public var isDefinition: Bool = false
     }
 
     /// The source of a component in WAST.
@@ -343,6 +353,15 @@
             let keyword = try wastParser.parser.peekKeyword()
             switch keyword {
             case "component":
+                var lookahead = wastParser.parser
+                try lookahead.consume()
+                if try lookahead.takeKeyword("instance") {
+                    let instance = try lookahead.takeId()
+                    let definition = try lookahead.takeId()
+                    try lookahead.expect(.rightParen)
+                    wastParser.parser = lookahead
+                    return .componentInstance(instance: instance?.value, definition: definition?.value)
+                }
                 return .component(try ComponentDirective.parse(wastParser: &wastParser))
 
             case "assert_invalid":
@@ -353,6 +372,15 @@
                 let message = try wastParser.parser.expectString()
                 try wastParser.parser.expect(.rightParen)
                 return .assertInvalid(component: component, message: message)
+
+            case "assert_unlinkable":
+                try wastParser.parser.consume()
+                let component = try wastParser.parens { wp throws(WatParserError) in
+                    try ComponentDirective.parse(wastParser: &wp)
+                }
+                let message = try wastParser.parser.expectString()
+                try wastParser.parser.expect(.rightParen)
+                return .assertUnlinkable(component: component, message: message)
 
             case "assert_malformed":
                 try wastParser.parser.consume()
@@ -409,16 +437,17 @@
         static func parse(wastParser: inout ComponentWASTParser) throws(WatParserError) -> ComponentDirective {
             let location = wastParser.parser.lexer.location()
             try wastParser.parser.expectKeyword("component")
+            let isDefinition = try wastParser.parser.takeKeyword("definition")
             let id = try wastParser.parser.takeId()
             let source = try ComponentSource.parse(wastParser: &wastParser, id: id)
-            return ComponentDirective(source: source, id: id?.value, location: location)
+            return ComponentDirective(source: source, id: id?.value, location: location, isDefinition: isDefinition)
         }
     }
 
     extension ComponentSource {
         static func parse(wastParser: inout ComponentWASTParser, id: Name?) throws(WatParserError) -> ComponentSource {
+            // The string list's closing paren is the component's.
             if let rawSource = try wastParser.parser.parseBinaryOrQuote() {
-                try wastParser.parser.expect(.rightParen)
                 switch rawSource {
                 case .binary(let bytes): return .binary(bytes)
                 case .quote(let bytes): return .quote(bytes)

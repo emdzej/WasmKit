@@ -413,7 +413,7 @@
                 let discriminantSize = CanonicalABITypes.discriminantSize(cases: cases.count)
                 let index = try loadDiscriminant(pointer, size: discriminantSize)
                 guard index < cases.count else {
-                    throw CanonicalABIError(description: "discriminant \(index) names no case of \(cases.count)")
+                    throw CanonicalABIError(description: "invalid variant discriminant: \(index) names no case of \(cases.count)")
                 }
                 let payloadOffset = CanonicalABITypes.alignTo(
                     pointer + discriminantSize, try types.maxCaseAlignment(cases))
@@ -692,7 +692,7 @@
                 guard let cases = try types.variantCases(t) else { throw types.unsupported(t) }
                 let index = Int(try i32())
                 guard index < cases.count else {
-                    throw CanonicalABIError(description: "discriminant \(index) names no case of \(cases.count)")
+                    throw CanonicalABIError(description: "invalid variant discriminant: \(index) names no case of \(cases.count)")
                 }
                 // Every payload slot is read at its joined type; the case's payload takes the
                 // first ones, converted back to its own types, and the rest are other cases'.
