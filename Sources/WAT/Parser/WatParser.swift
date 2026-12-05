@@ -280,6 +280,9 @@ struct WatParser {
         case element(ElementDecl)
         case data(DataSegmentDecl)
         case custom(CustomSectionDecl)
+        /// A compact import group: the imports it stands for, and the type use of a description
+        /// shared by no import, which still defines a function type.
+        indirect case importGroup([ModuleFieldKind], typeUse: TypeUse?)
     }
 
     mutating func next() throws(WatParserError) -> ModuleField? {
@@ -311,34 +314,12 @@ struct WatParser {
             kind = .type(decls, isRec: true)
             try parser.expect(.rightParen)
         case "import":
-            let importNames = try importNames()
-            if try parser.takeParenBlockStart("func") {
-                let id = try parser.takeId()
-                let nameAnnotation = try parser.takeNameAnnotation()
-                kind = .function(
-                    FunctionDecl(
-                        id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: true),
-                        kind: .imported(importNames)))
-            } else if try parser.takeParenBlockStart("table") {
-                let id = try parser.takeId()
-                kind = .table(TableDecl(id: id, exports: [], type: try tableType(), importNames: importNames))
-            } else if try parser.takeParenBlockStart("memory") {
-                let id = try parser.takeId()
-                kind = .memory(MemoryDecl(id: id, exports: [], type: try memoryType(), importNames: importNames))
-            } else if try parser.takeParenBlockStart("global") {
-                let id = try parser.takeId()
-                kind = .global(GlobalDecl(id: id, exports: [], type: try globalType(), kind: .imported(importNames)))
-            } else if try parser.takeParenBlockStart("tag") {
-                let id = try parser.takeId()
-                let nameAnnotation = try parser.takeNameAnnotation()
-                kind = .tag(
-                    TagDecl(
-                        id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: false),
-                        kind: .imported(importNames)))
+            let module = try parser.expectString()
+            if let name = try parser.takeString() {
+                kind = try importDescription(ImportNames(module: module, name: name), allowsId: true)
             } else {
-                throw WatParserError("unexpected token", location: parser.lexer.location())
+                kind = try compactImports(module: module)
             }
-            try parser.expect(.rightParen)  // closing paren for import description
             try parser.expect(.rightParen)  // closing paren for import
         case "func":
             let id = try parser.takeId()
@@ -633,6 +614,91 @@ struct WatParser {
         let names = try importNames()
         try parser.expect(.rightParen)
         return names
+    }
+
+    /// An import's description, `(func ...)`, `(table ...)`, `(memory ...)`, `(global ...)` or
+    /// `(tag ...)`, with its closing paren. `allowsId` is false for the description a compact import
+    /// group shares, as its identifier would name every import of the group.
+    mutating func importDescription(_ importNames: ImportNames, allowsId: Bool) throws(WatParserError) -> ModuleFieldKind {
+        func takeId() throws(WatParserError) -> Name? {
+            let location = parser.lexer.location()
+            let id = try parser.takeId()
+            guard id == nil || allowsId else {
+                throw WatParserError("identifier not allowed in the description a compact import group shares", location: location)
+            }
+            return id
+        }
+        let kind: ModuleFieldKind
+        if try parser.takeParenBlockStart("func") {
+            let id = try takeId()
+            let nameAnnotation = try parser.takeNameAnnotation()
+            kind = .function(
+                FunctionDecl(
+                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: true),
+                    kind: .imported(importNames)))
+        } else if try parser.takeParenBlockStart("table") {
+            let id = try takeId()
+            kind = .table(TableDecl(id: id, exports: [], type: try tableType(), importNames: importNames))
+        } else if try parser.takeParenBlockStart("memory") {
+            let id = try takeId()
+            kind = .memory(MemoryDecl(id: id, exports: [], type: try memoryType(), importNames: importNames))
+        } else if try parser.takeParenBlockStart("global") {
+            let id = try takeId()
+            kind = .global(GlobalDecl(id: id, exports: [], type: try globalType(), kind: .imported(importNames)))
+        } else if try parser.takeParenBlockStart("tag") {
+            let id = try takeId()
+            let nameAnnotation = try parser.takeNameAnnotation()
+            kind = .tag(
+                TagDecl(
+                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: false),
+                    kind: .imported(importNames)))
+        } else {
+            throw WatParserError("unexpected token", location: parser.lexer.location())
+        }
+        try parser.expect(.rightParen)  // closing paren for import description
+        return kind
+    }
+
+    /// The imports of the compact import section proposal, after their module name:
+    /// `(item "name" desc)*`, each with its own description, or `(item "name")* desc`, which share
+    /// one. <https://github.com/WebAssembly/compact-import-section>
+    mutating func compactImports(module: String) throws(WatParserError) -> ModuleFieldKind {
+        var described: [ModuleFieldKind] = []
+        var names: [String] = []
+        while try parser.takeParenBlockStart("item") {
+            let location = parser.lexer.location()
+            let name = try parser.expectString()
+            if try parser.take(.rightParen) {
+                names.append(name)
+            } else {
+                described.append(try importDescription(ImportNames(module: module, name: name), allowsId: true))
+                try parser.expect(.rightParen)
+            }
+            guard described.isEmpty || names.isEmpty else {
+                throw WatParserError("a compact import group's items either all have a description or share one", location: location)
+            }
+        }
+        guard described.isEmpty else { return .importGroup(described, typeUse: nil) }
+        if try parser.isEndOfParen() {
+            guard names.isEmpty else {
+                throw WatParserError("expected the description the items share", location: parser.lexer.location())
+            }
+            return .importGroup([], typeUse: nil)
+        }
+        // The shared description is parsed once for each item, as each is its own declaration,
+        // and once more if there is none: a function type it gives still defines a type.
+        let start = parser
+        var kinds: [ModuleFieldKind] = []
+        for name in names.isEmpty ? [""] : names {
+            parser = start
+            kinds.append(try importDescription(ImportNames(module: module, name: name), allowsId: false))
+        }
+        guard names.isEmpty else { return .importGroup(kinds, typeUse: nil) }
+        switch kinds[0] {
+        case .function(let decl): return .importGroup([], typeUse: decl.typeUse)
+        case .tag(let decl): return .importGroup([], typeUse: decl.typeUse)
+        default: return .importGroup([], typeUse: nil)
+        }
     }
 
     mutating func importNames() throws(WatParserError) -> ImportNames {

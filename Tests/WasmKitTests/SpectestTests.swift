@@ -28,6 +28,7 @@ struct SpectestTests {
             Self.testsuite.appendingPathComponent("custom").path,
             Self.testsuite.appendingPathComponent("proposals/wide-arithmetic").path,
             Self.testsuite.appendingPathComponent("proposals/custom-page-sizes").path,
+            Self.testsuite.appendingPathComponent("proposals/compact-import-section").path,
             Self.projectDir.appendingPathComponent("Tests/WasmKitTests/ExtraSuite").path,
             Self.projectDir.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/memory64").path,
             Self.projectDir.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/function-references").path,

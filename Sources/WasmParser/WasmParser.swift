@@ -1126,14 +1126,40 @@ extension Parser {
     /// > Note:
     /// <https://webassembly.github.io/spec/core/binary/modules.html#import-section>
     @usableFromInline
+    ///
+    /// With the compact import section proposal, an entry whose name is empty and is followed by
+    /// `0x7F` is a group of imports from one module, each with its name and descriptor; by `0x7E`,
+    /// a group with one descriptor for all, and then their names. The group is flattened into the
+    /// imports it stands for. <https://github.com/WebAssembly/compact-import-section>
     mutating func parseImportSection() throws(WasmParserError) -> [Import] {
         let features = self.features
-        return try parseVector { (s) throws(WasmParserError) in
-            let module = try s.parseName()
-            let name = try s.parseName()
-            let descriptor = try s.parseImportDescriptor(features: features)
-            return Import(module: module, name: name, descriptor: descriptor)
+        var imports: [Import] = []
+        let entryCount: UInt32 = try parseUnsigned()
+        for _ in 0..<entryCount {
+            let module = try parseName()
+            let name = try parseName()
+            switch name.isEmpty ? try stream.peek() : nil {
+            case 0x7F:
+                _ = try stream.consumeAny()
+                let count: UInt32 = try parseUnsigned()
+                for _ in 0..<count {
+                    let name = try parseName()
+                    let descriptor = try stream.parseImportDescriptor(features: features)
+                    imports.append(Import(module: module, name: name, descriptor: descriptor))
+                }
+            case 0x7E:
+                _ = try stream.consumeAny()
+                let descriptor = try stream.parseImportDescriptor(features: features)
+                let count: UInt32 = try parseUnsigned()
+                for _ in 0..<count {
+                    imports.append(Import(module: module, name: try parseName(), descriptor: descriptor))
+                }
+            default:
+                let descriptor = try stream.parseImportDescriptor(features: features)
+                imports.append(Import(module: module, name: name, descriptor: descriptor))
+            }
         }
+        return imports
     }
 
     /// > Note:

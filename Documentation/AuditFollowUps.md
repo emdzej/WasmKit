@@ -52,6 +52,11 @@ wabt 1.0.42.
   is refused (`sharedMemoryWithCustomPageSize`): its accesses are bounded by guard pages, which
   cannot end in the middle of a host page. `WasmFeatureSet.Feature` has a new case, which breaks
   an exhaustive `switch` over it.
+- **Compact import section:** the binary parser flattens a group of imports into the
+  `Import`s it stands for, so nothing after it knows of groups. It is not behind a feature flag:
+  an empty import name followed by `0x7F` or `0x7E` was a malformed import kind before, and no
+  core test has one. The text format's `(import "m" (item ...) ...)` is encoded as one import per
+  item, not as a group.
 - **Nesting limits:** components may nest 32 deep (`maxComponentNestingDepth` in
   `ParsedComponentBuilder.swift`), and instantiations 32 deep (`maxInstantiationDepth` in
   `ComponentLoader.swift`), which nesting does not bound: a component can instantiate one defined

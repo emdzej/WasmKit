@@ -410,7 +410,7 @@ func parseWAT(_ parser: inout Parser, features: WasmFeatureSet) throws(WatParser
         }
     }
 
-    var importFactories: [() -> Result<Import, WatParserError>] = []
+    var importFactories: [() -> Result<Import?, WatParserError>] = []
     var functionsMap = NameMapping<WatParser.FunctionDecl>()
     var tablesMap = NameMapping<WatParser.TableDecl>()
     var memoriesMap = NameMapping<WatParser.MemoryDecl>()
@@ -534,6 +534,23 @@ func parseWAT(_ parser: inout Parser, features: WasmFeatureSet) throws(WatParser
             start = startIndex
         case .custom(let decl):
             customSections.append(decl)
+        case .importGroup(let items, let typeUse):
+            for item in items {
+                try visitDecl(decl: WatParser.ModuleField(location: location, kind: item))
+            }
+            if items.isEmpty {
+                // An empty group is an import too, so it may not follow a definition.
+                try checkImportOrder(WatParser.ImportNames(module: "", name: ""))
+            }
+            if let typeUse {
+                // Resolved with the imports, so that the type it defines takes its place in order.
+                importFactories.append {
+                    Result { () throws(WatParserError) in
+                        _ = try typesMap.resolveIndex(use: typeUse)
+                        return nil
+                    }
+                }
+            }
         }
     }
 
@@ -562,7 +579,10 @@ func parseWAT(_ parser: inout Parser, features: WasmFeatureSet) throws(WatParser
         return Export(name: decl.name, descriptor: descriptor)
     }
 
-    let imports = try importFactories.map { factory throws(WatParserError) in try factory().get() }
+    var imports: [Import] = []
+    for factory in importFactories {
+        if let entry = try factory().get() { imports.append(entry) }
+    }
     let startIndex = try start.map { use throws(WatParserError) in try FunctionIndex(functionsMap.resolveIndex(use: use)) }
 
     parser = watParser.parser

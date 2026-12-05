@@ -583,6 +583,10 @@ extension WASTRunContext {
             features.insert(.multiMemory)
             features.insert(.memory64)
         }
+        if rootPath.hasSuffix("compact-import-section") {
+            // The proposal's tests import two memories in one group.
+            features.insert(.multiMemory)
+        }
         if rootPath.hasSuffix("fuel") {
             // A tail call is one of the ways a guest can run forever, so the fuel suite needs it.
             features.insert(.tailCall)
