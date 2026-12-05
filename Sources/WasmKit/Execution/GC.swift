@@ -340,9 +340,15 @@ final class GCHeap {
     private var stacks: [UnsafeMutableBufferPointer<StackSlot>] = []
     /// Reports the values of the store's globals and tables to a collection.
     var rootScanner: ((inout GCMarker) -> Void)?
+    /// Asked before the objects take more bytes than it allowed so far: the store's.
+    var resourceLimiter: any ResourceLimiter = DefaultResourceLimiter()
+    /// The bytes ``resourceLimiter`` allowed the objects to take.
+    private var allowedBytes = 0
 
     /// The most bytes the objects of one store may take: 4 GiB, or what a 32-bit host can address.
     static let byteLimit = Int(clamping: UInt64(1) << 32)
+    /// The bytes the heap asks ``resourceLimiter`` for at a time.
+    private static let growthStep = 1 << 20
     /// The bytes a heap grows by before its first collection; later, it may grow by as much as it
     /// kept in the last one.
     private static let minimumThreshold = 1 << 20
@@ -382,6 +388,9 @@ final class GCHeap {
                 throw Trap(.message(.gcAllocationTooLarge))
             }
         }
+        if byteCount + size > allowedBytes {
+            try grow(toFit: size)
+        }
         let wordCount = (size + 7) / 8
         let object = unsafeDowncast(
             GCObject.create(minimumCapacity: wordCount) { _ in GCObjectHeader(type: type, length: length) },
@@ -401,6 +410,24 @@ final class GCHeap {
         byteCount += size
         allocatedSinceCollection += size + Self.objectOverhead
         return object
+    }
+
+    /// Asks ``resourceLimiter`` for room for `size` more bytes: ahead, a step at a time, then, if
+    /// that is denied, for just what is needed once a collection freed what it could.
+    private func grow(toFit size: Int) throws {
+        let needed = byteCount + size
+        let ahead = min(Self.byteLimit, (needed + Self.growthStep - 1) / Self.growthStep * Self.growthStep)
+        if try resourceLimiter.limitGCHeapGrowth(to: ahead) {
+            allowedBytes = ahead
+            return
+        }
+        collect()
+        let exact = byteCount + size
+        if exact <= allowedBytes { return }
+        guard try resourceLimiter.limitGCHeapGrowth(to: exact) else {
+            throw Trap(.message(.gcHeapGrowthDenied(byteSize: exact)))
+        }
+        allowedBytes = exact
     }
 
     /// The number of objects the heap holds, for tests.

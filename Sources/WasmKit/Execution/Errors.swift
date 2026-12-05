@@ -176,6 +176,9 @@ extension TrapReason.Message {
     static var arrayOutOfBounds: Self { Self("out of bounds array access") }
     static var castFailure: Self { Self("cast failure") }
     static var gcAllocationTooLarge: Self { Self("out of memory: the store's structs and arrays would take more than \(GCHeap.byteLimit) bytes") }
+    static func gcHeapGrowthDenied(byteSize: Int) -> Self {
+        Self("out of memory: the resource limiter denied the store's structs and arrays \(byteSize) bytes")
+    }
 
     static func initialTableSizeExceedsLimit(numberOfElements: Int) -> Self {
         Self("initial table size exceeds the resource limit: \(numberOfElements) elements")

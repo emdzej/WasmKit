@@ -28,7 +28,9 @@ public final class Store {
     /// The structs and arrays the store's guests create.
     var gcHeap: GCHeap { allocator.gcHeap }
     @_spi(Fuzzing)  // Consider making this public
-    public var resourceLimiter: ResourceLimiter = DefaultResourceLimiter()
+    public var resourceLimiter: ResourceLimiter = DefaultResourceLimiter() {
+        didSet { gcHeap.resourceLimiter = resourceLimiter }
+    }
 
     /// The remaining fuel. `UInt64.max` means "unlimited".
     ///

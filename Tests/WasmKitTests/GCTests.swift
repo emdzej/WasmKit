@@ -2,7 +2,7 @@ import Testing
 import WAT
 import WasmParser
 
-@testable import WasmKit
+@_spi(Fuzzing) @testable import WasmKit
 
 /// The garbage collector frees the structs and arrays no root reaches, and keeps the rest: see
 /// `GCHeap`. The spec testsuite allocates too little to start a collection, so these allocate
@@ -163,5 +163,45 @@ struct GCTests {
         } throws: { error in
             "\(error)".contains("out of fuel")
         }
+    }
+
+    /// Records what the heap asks for, and denies more than `budget` bytes.
+    final class GCLimiter: ResourceLimiter, @unchecked Sendable {
+        let budget: Int
+        var requests: [Int] = []
+        init(budget: Int) { self.budget = budget }
+        func limitGCHeapGrowth(to desired: Int) throws -> Bool {
+            requests.append(desired)
+            return desired <= budget
+        }
+    }
+
+    /// The heap asks the store's resource limiter before it grows, a MiB at a time, and an
+    /// allocation it denies traps; garbage is freed before an allocation is refused.
+    @Test
+    func resourceLimiterBoundsTheHeap() throws {
+        let (store, instance) = try Self.instantiate(
+            """
+            (module
+              (type $box (struct (field i32)))
+              (type $a (array (mut i64)))
+              (global $keep (mut (ref null $a)) (ref.null $a))
+              \(Self.churn)
+              (func (export "keep") (param i32) (global.set $keep (array.new_default $a (local.get 0)))))
+            """)
+        let limiter = GCLimiter(budget: 3 << 20)
+        store.resourceLimiter = limiter
+        // 200 000 boxes take 800 KB of fields; garbage stays within the budget.
+        try instance.exports[function: "churn"]!([.i32(200_000)])
+        #expect(limiter.requests.allSatisfy { $0 <= 3 << 20 })
+        #expect(limiter.requests.first == 1 << 20)
+        // 2 MB live is within the budget, 4 MB is not.
+        try instance.exports[function: "keep"]!([.i32(1 << 18)])
+        #expect {
+            try instance.exports[function: "keep"]!([.i32(1 << 19)])
+        } throws: { error in
+            "\(error)".contains("resource limiter denied")
+        }
+        #expect(limiter.requests.count < 10)
     }
 }

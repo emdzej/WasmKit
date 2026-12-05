@@ -30,9 +30,10 @@ wabt 1.0.42.
   holds an `AnyReference` to stays alive through its reference count. The direct-threaded
   interpreter's accumulator registers are not scanned: the translator hands a value through one
   only to the instruction right after the one producing it (`AccRecords` in `Translator.swift`),
-  and no GC instruction reads or writes one, so none is live across an allocation. Not done:
-  - The heap of a store is capped at 4 GiB (`GCHeap.byteLimit`) rather than asking the store's
-    `ResourceLimiter`, which only has hooks for memories and tables.
+  and no GC instruction reads or writes one, so none is live across an allocation. The heap asks
+  the store's `ResourceLimiter` (`limitGCHeapGrowth(to:)`) before it grows, a MiB at a time,
+  collecting and asking for the exact bytes when a step is denied; it stays capped at 4 GiB
+  (`GCHeap.byteLimit`) whatever the limiter allows. Not done:
   - `Reference.any` is a new case of a public enum, which breaks an exhaustive `switch` over it,
     and an `ExternAddress` must now be below 2^60 rather than 2^63, as the `any` and `extern`
     hierarchies share their values: see `GCBits`.
