@@ -637,6 +637,91 @@ struct FileDescriptor: Sendable, Hashable {
         #endif
     }
 
+    // MARK: Sockets
+
+    /// Accepts a connection on this listening socket; the C equivalent is `accept`.
+    func acceptConnection(nonBlocking: Bool) throws -> FileDescriptor {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+            let accepted = FileDescriptor(rawValue: try valueOrErrno { accept(rawValue, nil, nil) })
+            do {
+                // Darwin's accepted socket inherits the listener's status flags, Linux's does not.
+                try accepted.setStatus(nonBlocking ? .nonBlocking : [])
+                #if canImport(Darwin)
+                    // A send to a peer that has gone raises SIGPIPE unless the socket says not to.
+                    var on: CInt = 1
+                    try valueOrErrno(retryOnInterrupt: false) {
+                        setsockopt(accepted.rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
+                    }
+                #endif
+            } catch {
+                try? accepted.close()
+                throw error
+            }
+            return accepted
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
+    /// Receives into `buffers` in order; the C equivalent is `recvmsg`. Returns the total
+    /// received, and whether the message was longer than the buffers.
+    func receive(
+        into buffers: [UnsafeMutableRawBufferPointer], peek: Bool, waitAll: Bool
+    ) throws -> (count: Int, truncated: Bool) {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: $0.count) }
+            var flags: CInt = 0
+            if peek { flags |= CInt(MSG_PEEK) }
+            if waitAll { flags |= CInt(MSG_WAITALL) }
+            return try iovecs.withUnsafeMutableBufferPointer { iovecs in
+                var message = msghdr()
+                message.msg_iov = iovecs.baseAddress
+                message.msg_iovlen = numericCast(iovecs.count)
+                let count = try valueOrErrno { recvmsg(rawValue, &message, flags) }
+                return (count, message.msg_flags & CInt(MSG_TRUNC) != 0)
+            }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
+    /// Sends `buffers` in order; the C equivalent is `sendmsg`. Returns the total sent. A peer
+    /// that has gone makes it fail with `EPIPE` rather than raise `SIGPIPE`.
+    func send(_ buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: $0.count) }
+            #if canImport(Darwin)
+                // Darwin has no MSG_NOSIGNAL: the socket is set not to raise it instead.
+                var on: CInt = 1
+                try valueOrErrno(retryOnInterrupt: false) {
+                    setsockopt(rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
+                }
+                let flags: CInt = 0
+            #else
+                let flags = CInt(MSG_NOSIGNAL)
+            #endif
+            return try iovecs.withUnsafeMutableBufferPointer { iovecs in
+                var message = msghdr()
+                message.msg_iov = iovecs.baseAddress
+                message.msg_iovlen = numericCast(iovecs.count)
+                return try valueOrErrno { sendmsg(rawValue, &message, flags) }
+            }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
+    /// Shuts down the receiving or sending side of this socket, or both; the C equivalent is
+    /// `shutdown`.
+    func shutdownSocket(read: Bool, write: Bool) throws {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+            let how: CInt = read && write ? CInt(SHUT_RDWR) : read ? CInt(SHUT_RD) : CInt(SHUT_WR)
+            try valueOrErrno(retryOnInterrupt: false) { shutdown(rawValue, how) }
+        #else
+            throw WASIAbi.Errno.ENOTSUP
+        #endif
+    }
+
     // MARK: Directory enumeration
 
     struct DirectoryStream: IteratorProtocol, Sequence {

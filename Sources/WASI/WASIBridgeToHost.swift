@@ -44,6 +44,7 @@ public final class WASIBridgeToHost: Sendable {
         internal let factory: () throws -> FileSystemImplementation
         internal var initializeStdio: ((inout FdTable) throws -> Void)?
         internal var initializePreopens: ((FileSystemImplementation, inout FdTable) throws -> Void)?
+        internal var initializeSockets: ((inout FdTable) throws -> Void)?
 
         /// Creates file system options that use the host operating system's file system.
         ///
@@ -121,6 +122,26 @@ public final class WASIBridgeToHost: Sendable {
                 fdTable[0] = .file(stdin)
                 fdTable[1] = .file(stdout)
                 fdTable[2] = .file(stderr)
+            }
+            return options
+        }
+
+        /// Gives the guest sockets to use with `sock_accept`, `sock_recv`, `sock_send` and
+        /// `sock_shutdown`, as wasmtime's `--tcplisten` does.
+        ///
+        /// The sockets come after the preopened directories, in order, as wasi-libc stops
+        /// looking for directories at the first descriptor that is not one.
+        ///
+        /// - Parameter sockets: Caller-owned platform socket descriptors, such as listening TCP
+        ///   sockets. They are borrowed: WASI never closes them, and the caller must keep them
+        ///   open while the guest runs. Connections the guest accepts are its own.
+        /// - Returns: A new `FileSystemOptions` instance with the sockets.
+        public func withPreopenedSockets(_ sockets: [CInt]) -> FileSystemOptions {
+            var options = self
+            options.initializeSockets = { fdTable in
+                for socket in sockets {
+                    _ = try fdTable.push(.file(PreopenedSocketEntry(fd: FileDescriptor(rawValue: socket))))
+                }
             }
             return options
         }
@@ -252,6 +273,8 @@ public final class WASIBridgeToHost: Sendable {
     ///   - args: Command-line arguments to pass to the WASI module. Defaults to an empty array.
     ///   - environment: Environment variables to expose to the WASI module. Defaults to an empty dictionary.
     ///   - preopens: Pre-opened directories mapping guest paths to host paths. Defaults to an empty array.
+    ///   - sockets: Caller-owned sockets for the guest, after the preopened directories, as in
+    ///     ``FileSystemOptions/withPreopenedSockets(_:)``. Defaults to none.
     ///   - stdin: Caller-owned platform file descriptor for standard input. Defaults to `0`.
     ///     Stdio descriptors are borrowed: WASI never closes them.
     ///   - stdout: Caller-owned platform file descriptor for standard output. Defaults to `1`.
@@ -264,6 +287,7 @@ public final class WASIBridgeToHost: Sendable {
         args: [String] = [],
         environment: [String: String] = [:],
         preopens: [Preopen] = [],
+        sockets: [CInt] = [],
         stdin: CInt = 0,
         stdout: CInt = 1,
         stderr: CInt = 2,
@@ -274,7 +298,8 @@ public final class WASIBridgeToHost: Sendable {
         try self.init(
             args: args,
             environment: environment,
-            fileSystem: .host().withStdio(stdin: stdin, stdout: stdout, stderr: stderr).withPreopens(preopens),
+            fileSystem: .host().withStdio(stdin: stdin, stdout: stdout, stderr: stderr).withPreopens(preopens)
+                .withPreopenedSockets(sockets),
             wallClock: wallClock,
             monotonicClock: monotonicClock,
             randomGenerator: randomGenerator
@@ -304,6 +329,7 @@ public final class WASIBridgeToHost: Sendable {
             try underlying.fdTable.withLock { table in
                 try fileSystemOptions.initializeStdio?(&table)
                 try fileSystemOptions.initializePreopens?(fileSystem, &table)
+                try fileSystemOptions.initializeSockets?(&table)
             }
         } catch {
             // A throw here runs `deinit`, whose precondition requires `close()`, so release what was opened.

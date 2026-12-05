@@ -13,6 +13,16 @@ wabt 1.0.42.
 
 ## Notes
 
+- **WASI 0.1:** every `wasi_snapshot_preview1` function is implemented. Rights are not checked
+  but where `fd_fdstat_set_rights` took them away: then `fd_read`, `fd_write`, `fd_seek`,
+  `fd_tell`, `fd_allocate` and the socket calls fail with `ENOTCAPABLE` without theirs. Sockets
+  come only from the embedder (`FileSystemOptions.withPreopenedSockets`, `run --tcplisten`),
+  after the preopened directories, as wasi-libc stops looking for those at the first descriptor
+  that is not one. `fd_allocate` grows the file on Darwin, which has no `posix_fallocate`.
+  `proc_raise` takes a signal's default action, as a guest cannot handle one: it ends the guest
+  with exit code 128 plus the signal, or does nothing. The CPU-time clocks are the host's, and
+  `ENOTSUP` on Windows and on a WASI host. The wasi-testsuite runs on Windows with the skips
+  `IntegrationTests.skipTests` lists.
 - **Component imports:** an imported component is checked to import nothing its declared type
   does not and to export everything it does, with the same sorts (`checkComponent` in
   `ComponentLoader.swift`). The types of what it imports and exports are not compared: they are

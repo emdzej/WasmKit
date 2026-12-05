@@ -168,6 +168,13 @@ extension WASIImplementation {
             throw WASIExitCode(code: exitCode)
         }
 
+        preview1["proc_raise"] = wasiFunction(
+            type: .init(parameters: [.i32], results: [.i32])
+        ) { _, arguments in
+            try self.proc_raise(signal: arguments[0].i32)
+            return [.i32(.init(WASIAbi.Errno.SUCCESS.rawValue))]
+        }
+
         preview1["sched_yield"] = wasiFunction(
             type: .init(parameters: [], results: [.i32])
         ) { _, _ in
@@ -615,14 +622,67 @@ extension WASIImplementation {
         return preview1
     }
 
-    /// The implemented part of the socket surface.
+    /// Sockets the embedder gave the guest, and the connections it accepts on them.
     func socketsFunctions<M: GuestMemory & SendableMetatype>() -> [String: WASIHostFunction<M>] {
         var preview1: [String: WASIHostFunction<M>] = [:]
+
+        preview1["sock_accept"] = wasiFunction(
+            type: .init(parameters: [.i32, .i32, .i32], results: [.i32])
+        ) { caller, arguments in
+            try withMemoryBuffer(caller: caller) { buffer in
+                let fd = try self.sock_accept(
+                    fd: arguments[0].i32,
+                    flags: WASIAbi.Fdflags(rawValue: try WASIAbi.flagsField(arguments[1]))
+                )
+                try UnsafeGuestPointer<WASIAbi.Fd>(offset: arguments[2].i32).write(fd, to: buffer)
+            }
+            return [.i32(.init(WASIAbi.Errno.SUCCESS.rawValue))]
+        }
+
+        preview1["sock_recv"] = wasiFunction(
+            type: .init(parameters: [.i32, .i32, .i32, .i32, .i32, .i32], results: [.i32])
+        ) { caller, arguments in
+            try withMemoryBuffer(caller: caller) { buffer in
+                let flags = try WASIAbi.flagsField(arguments[3])
+                let (count, roFlags) = try self.sock_recv(
+                    fd: arguments[0].i32,
+                    iovs: UnsafeGuestBufferPointer<WASIAbi.IOVec>(
+                        baseAddress: .init(offset: arguments[1].i32),
+                        count: arguments[2].i32
+                    ),
+                    flags: WASIAbi.Riflags(rawValue: flags),
+                    memory: buffer
+                )
+                try UnsafeGuestPointer<WASIAbi.Size>(offset: arguments[4].i32).write(count, to: buffer)
+                try UnsafeGuestPointer<WASIAbi.Roflags>(offset: arguments[5].i32).write(roFlags, to: buffer)
+            }
+            return [.i32(.init(WASIAbi.Errno.SUCCESS.rawValue))]
+        }
+
+        preview1["sock_send"] = wasiFunction(
+            type: .init(parameters: [.i32, .i32, .i32, .i32, .i32], results: [.i32])
+        ) { caller, arguments in
+            try withMemoryBuffer(caller: caller) { buffer in
+                let flags = try WASIAbi.flagsField(arguments[3])
+                let count = try self.sock_send(
+                    fd: arguments[0].i32,
+                    iovs: UnsafeGuestBufferPointer<WASIAbi.IOVec>(
+                        baseAddress: .init(offset: arguments[1].i32),
+                        count: arguments[2].i32
+                    ),
+                    flags: flags,
+                    memory: buffer
+                )
+                try UnsafeGuestPointer<WASIAbi.Size>(offset: arguments[4].i32).write(count, to: buffer)
+            }
+            return [.i32(.init(WASIAbi.Errno.SUCCESS.rawValue))]
+        }
 
         preview1["sock_shutdown"] = wasiFunction(
             type: .init(parameters: [.i32, .i32], results: [.i32])
         ) { _, arguments in
-            try self.sock_shutdown(fd: arguments[0].i32)
+            guard let how = UInt8(exactly: arguments[1].i32) else { throw WASIAbi.Errno.EINVAL }
+            try self.sock_shutdown(fd: arguments[0].i32, how: WASIAbi.Sdflags(rawValue: how))
             return [.i32(.init(WASIAbi.Errno.SUCCESS.rawValue))]
         }
 

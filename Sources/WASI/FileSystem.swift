@@ -62,11 +62,36 @@ extension WASIEntry {
     func pwrite(vectored buffers: GuestBuffers, offset: WASIAbi.FileSize) throws -> WASIAbi.Size
     func read(into buffers: GuestBuffers) throws -> WASIAbi.Size
     func pread(into buffers: GuestBuffers, offset: WASIAbi.FileSize) throws -> WASIAbi.Size
+
+    /// Accepts a connection on a listening socket, as `sock_accept` asks. A file that is not a
+    /// socket throws `ENOTSOCK`.
+    func socketAccept(flags: WASIAbi.Fdflags) throws -> any WASIFile
+    /// Receives from a socket, as `sock_recv` asks, returning the bytes received and whether
+    /// the message was truncated.
+    func socketReceive(into buffers: GuestBuffers, flags: WASIAbi.Riflags) throws -> (WASIAbi.Size, WASIAbi.Roflags)
+    /// Sends on a socket, as `sock_send` asks.
+    func socketSend(vectored buffers: GuestBuffers) throws -> WASIAbi.Size
+    /// Shuts down a socket's receiving or sending side, or both, as `sock_shutdown` asks.
+    func socketShutdown(_ how: WASIAbi.Sdflags) throws
 }
 
 extension WASIFile {
     @_spi(WASIPlatform) public func allocate(offset: WASIAbi.FileSize, length: WASIAbi.FileSize) throws {
         throw WASIAbi.Errno.ENOTSUP
+    }
+    @_spi(WASIPlatform) public func socketAccept(flags: WASIAbi.Fdflags) throws -> any WASIFile {
+        throw WASIAbi.Errno.ENOTSOCK
+    }
+    @_spi(WASIPlatform) public func socketReceive(
+        into buffers: GuestBuffers, flags: WASIAbi.Riflags
+    ) throws -> (WASIAbi.Size, WASIAbi.Roflags) {
+        throw WASIAbi.Errno.ENOTSOCK
+    }
+    @_spi(WASIPlatform) public func socketSend(vectored buffers: GuestBuffers) throws -> WASIAbi.Size {
+        throw WASIAbi.Errno.ENOTSOCK
+    }
+    @_spi(WASIPlatform) public func socketShutdown(_ how: WASIAbi.Sdflags) throws {
+        throw WASIAbi.Errno.ENOTSOCK
     }
 }
 

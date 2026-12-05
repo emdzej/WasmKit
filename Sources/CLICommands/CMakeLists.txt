@@ -2,6 +2,7 @@ add_wasmkit_library(CLICommands
     Explore.swift
     Platform.swift
     Run.swift
+    TCPListener.swift
     WAST.swift
     Wat2wasm.swift
 )

@@ -27,6 +27,10 @@ enum PlatformClock {
     case rawUptime
     /// BSD's uptime clock.
     case uptime
+    /// The CPU time the process has used.
+    case processCPUTime
+    /// The CPU time the calling thread has used.
+    case threadCPUTime
 
     func currentTime() throws -> FileTime {
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
@@ -52,7 +56,9 @@ enum PlatformClock {
         private func _clockID() -> clockid_t {
             #if os(WASI)
                 switch self {
-                case .monotonic, .rawUptime, .uptime: return wasi_platform_monotonic_clockid()
+                // `WASIImplementation` refuses the CPU-time clocks here before asking for them.
+                case .monotonic, .rawUptime, .uptime, .processCPUTime, .threadCPUTime:
+                    return wasi_platform_monotonic_clockid()
                 case .realtime: return wasi_platform_realtime_clockid()
                 }
             #elseif canImport(Darwin)
@@ -61,6 +67,8 @@ enum PlatformClock {
                 case .realtime: return CLOCK_REALTIME
                 case .rawUptime: return CLOCK_UPTIME_RAW
                 case .uptime: return CLOCK_UPTIME_RAW
+                case .processCPUTime: return CLOCK_PROCESS_CPUTIME_ID
+                case .threadCPUTime: return CLOCK_THREAD_CPUTIME_ID
                 }
             #else
                 switch self {
@@ -68,6 +76,8 @@ enum PlatformClock {
                 case .realtime: return CLOCK_REALTIME
                 case .rawUptime: return CLOCK_MONOTONIC_RAW
                 case .uptime: return CLOCK_MONOTONIC
+                case .processCPUTime: return CLOCK_PROCESS_CPUTIME_ID
+                case .threadCPUTime: return CLOCK_THREAD_CPUTIME_ID
                 }
             #endif
         }

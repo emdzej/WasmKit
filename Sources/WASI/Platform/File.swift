@@ -21,8 +21,12 @@ extension FdWASIFile {
         if accessMode.contains(.write) {
             fsRightsBase.insert(.FD_WRITE)
         }
+        let fileType = try self.fileType()
+        if fileType == .SOCKET_STREAM || fileType == .SOCKET_DGRAM {
+            fsRightsBase.formUnion([.SOCK_ACCEPT, .SOCK_SHUTDOWN])
+        }
         return try WASIAbi.FdStat(
-            fsFileType: self.fileType(),
+            fsFileType: fileType,
             fsFlags: self.status(),
             fsRightsBase: fsRightsBase, fsRightsInheriting: []
         )
@@ -81,6 +85,50 @@ extension FdWASIFile {
 struct RegularFileEntry: FdWASIFile {
     let fd: FileDescriptor
     let accessMode: FileAccessMode
+}
+
+/// A connection a guest accepted on a socket it was given.
+struct SocketFileEntry: FdWASIFile {
+    let fd: FileDescriptor
+    let accessMode: FileAccessMode = [.read, .write]
+}
+
+/// A socket the embedder gave the guest, which it keeps open after the guest is done.
+struct PreopenedSocketEntry: FdWASIFile {
+    let fd: FileDescriptor
+    let accessMode: FileAccessMode = [.read, .write]
+    let isBorrowed: Bool = true
+}
+
+/// Sockets: a host descriptor that is not one fails with `ENOTSOCK`, from the host.
+extension FdWASIFile {
+    func socketAccept(flags: WASIAbi.Fdflags) throws -> any WASIFile {
+        SocketFileEntry(fd: try fd.acceptConnection(nonBlocking: flags.contains(.NONBLOCK)))
+    }
+
+    func socketReceive(into buffers: GuestBuffers, flags: WASIAbi.Riflags) throws -> (WASIAbi.Size, WASIAbi.Roflags) {
+        guard accessMode.contains(.read) else { throw WASIAbi.Errno.EBADF }
+        var truncated = false
+        // One `recvmsg` for all the buffers: with RECV_PEEK, a second call would see the same
+        // bytes again.
+        let count = try buffers.transferBatches(batchSize: max(buffers.count, 1)) { batch in
+            let (count, wasTruncated) = try fd.receive(
+                into: batch, peek: flags.contains(.RECV_PEEK), waitAll: flags.contains(.RECV_WAITALL)
+            )
+            truncated = wasTruncated
+            return count
+        }
+        return (count, truncated ? .RECV_DATA_TRUNCATED : [])
+    }
+
+    func socketSend(vectored buffers: GuestBuffers) throws -> WASIAbi.Size {
+        guard accessMode.contains(.write) else { throw WASIAbi.Errno.EBADF }
+        return try buffers.transferBatches { try fd.send($0) }
+    }
+
+    func socketShutdown(_ how: WASIAbi.Sdflags) throws {
+        try fd.shutdownSocket(read: how.contains(.RD), write: how.contains(.WR))
+    }
 }
 
 extension RegularFileEntry {

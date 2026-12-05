@@ -140,6 +140,14 @@ package struct Run: AsyncParsableCommand {
     var directories: [DirOption] = []
 
     @Option(
+        name: .customLong("tcplisten"),
+        help: ArgumentHelp(
+            "Give the WASI program a TCP socket listening on the given IPv4 address, after its directories",
+            valueName: "host:port"
+        ))
+    var tcpListen: [String] = []
+
+    @Option(
         name: .customLong("argv0"),
         help: ArgumentHelp(
             "Override argv[0] passed to the WASI program",
@@ -431,6 +439,7 @@ package struct Run: AsyncParsableCommand {
 
     package mutating func validate() throws {
         _ = try derivePreopens()
+        _ = try deriveTCPListenAddresses()
 
         if wasiThreadsMax < 1 {
             throw ValidationError("--wasi-threads-max must be at least 1.")
@@ -463,8 +472,31 @@ package struct Run: AsyncParsableCommand {
         WASIConfiguration(
             arguments: deriveWASIArguments(),
             environment: deriveEnvironment(),
-            preopens: try derivePreopens()
+            preopens: try derivePreopens(),
+            sockets: try openTCPListeners()
         )
+    }
+
+    /// The `host` and `port` of each `--tcplisten`.
+    func deriveTCPListenAddresses() throws -> [(host: String, port: Int)] {
+        try tcpListen.map { value in
+            guard let colon = value.lastIndex(of: ":"), let port = Int(value[value.index(after: colon)...]),
+                (0...65535).contains(port), colon != value.startIndex
+            else {
+                throw ValidationError("The value '\(value)' for '--tcplisten' is not of the form 'host:port'.")
+            }
+            return (String(value[..<colon]), port)
+        }
+    }
+
+    /// Opens a listening socket for each `--tcplisten`, which stays open until the process exits.
+    private func openTCPListeners() throws -> [CInt] {
+        #if os(Windows) || os(WASI)
+            guard tcpListen.isEmpty else { throw ValidationError("--tcplisten is not supported on this platform.") }
+            return []
+        #else
+            return try deriveTCPListenAddresses().map { try TCPListener(host: $0.host, port: $0.port).fd }
+        #endif
     }
 
     func instantiateWASI(module: Module, interceptor: EngineInterceptor?) throws -> (Store, () throws -> Void) {

@@ -252,13 +252,33 @@ import WasmTypes
         }
     }
 
-    /// `clock_time_get` cannot read the CPU-time clocks.
-    @Test(arguments: [WASIAbi.ClockId.PROCESS_CPUTIME_ID, .THREAD_CPUTIME_ID])
-    func anAbsoluteTimeoutOnACPUTimeClockIsUnsupported(id: WASIAbi.ClockId) throws {
+    /// A CPU-time clock has used some time by now, so a deadline of 0 on it has passed.
+    @Test(
+        .disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"),
+        arguments: [WASIAbi.ClockId.PROCESS_CPUTIME_ID, .THREAD_CPUTIME_ID])
+    func aPastAbsoluteTimeoutOnACPUTimeClockFiresAtOnce(id: WASIAbi.ClockId) throws {
         try withSystemClocks { wasi in
-            #expect(throws: WASIAbi.Errno.ENOTSUP) {
-                _ = try pollOneoff(wasi, [Self.clock(1, id, timeout: 0, flags: .isAbsoluteTime)])
+            let (events, _) = try pollOneoff(wasi, [Self.clock(1, id, timeout: 0, flags: .isAbsoluteTime)])
+            #expect(events == [Self.clockEvent(1)])
+        }
+    }
+
+    /// The CPU-time clocks advance as the process and the thread compute.
+    @Test(
+        .disabled(if: TestSupport.pollUnavailable, "the CPU-time clocks are not available on this platform"),
+        arguments: [WASIAbi.ClockId.PROCESS_CPUTIME_ID, .THREAD_CPUTIME_ID])
+    func aCPUTimeClockAdvancesWithWork(id: WASIAbi.ClockId) throws {
+        try withSystemClocks { wasi in
+            let before = try wasi.clock_time_get(id: id, precision: 0)
+            // Busy for 20 ms of wall time, which is about as much CPU time on this thread.
+            let start = try wasi.clock_time_get(id: .MONOTONIC, precision: 0)
+            var sum: UInt64 = 0
+            while try wasi.clock_time_get(id: .MONOTONIC, precision: 0) < start + 20_000_000 {
+                for value in 0..<10_000 { sum &+= UInt64(value) &* 31 }
             }
+            #expect(sum > 0)
+            #expect(try wasi.clock_time_get(id: id, precision: 0) > before + 1_000_000)
+            #expect(try wasi.clock_res_get(id: id) > 0)
         }
     }
 

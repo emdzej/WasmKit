@@ -1,6 +1,6 @@
-// A minimal blocking TCP listener for the debugger server. A GDB stub serves
-// one client, so a simple accept/read/write loop is all we need.
-#if WasmDebuggingSupport && !os(Windows)
+// A minimal blocking TCP listener, for the debugger server and for `run --tcplisten`. A GDB stub
+// serves one client, so a simple accept/read/write loop is all we need.
+#if !os(Windows) && !os(WASI)
 
     #if canImport(Darwin)
         import Darwin
@@ -71,7 +71,8 @@
             }
         }
 
-        private let fd: CInt
+        /// The listening socket, which a WASI guest given it accepts connections on.
+        let fd: CInt
 
         /// Creates a socket listening on the given IPv4 host address and port.
         init(host: String, port: Int, backlog: Int = 256) throws {

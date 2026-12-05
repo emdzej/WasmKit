@@ -431,6 +431,34 @@ import WasmTypes
         public static let SYNC = Fdflags(rawValue: 1 << 4)
     }
 
+    /// Flags for `sock_recv`.
+    public struct Riflags: OptionSet, Sendable {
+        public var rawValue: UInt16
+        public init(rawValue: UInt16) { self.rawValue = rawValue }
+        /// Returns the message without removing it from the socket's receive queue.
+        public static let RECV_PEEK = Riflags(rawValue: 1 << 0)
+        /// On byte-stream sockets, block until the full amount of data can be returned.
+        public static let RECV_WAITALL = Riflags(rawValue: 1 << 1)
+    }
+
+    /// Flags `sock_recv` returns.
+    public struct Roflags: OptionSet, GuestPrimitivePointee, Sendable {
+        public var rawValue: UInt16
+        public init(rawValue: UInt16) { self.rawValue = rawValue }
+        /// The message data was truncated.
+        public static let RECV_DATA_TRUNCATED = Roflags(rawValue: 1 << 0)
+    }
+
+    /// Which channels of a socket `sock_shutdown` shuts down.
+    public struct Sdflags: OptionSet, Sendable {
+        public var rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+        /// Disables further receive operations.
+        public static let RD = Sdflags(rawValue: 1 << 0)
+        /// Disables further send operations.
+        public static let WR = Sdflags(rawValue: 1 << 1)
+    }
+
     public struct Rights: OptionSet, GuestPrimitivePointee, Sendable {
         public let rawValue: UInt64
 
@@ -997,8 +1025,22 @@ final class WASIImplementation: Sendable {
         case .MONOTONIC:
             return try monotonicClock.resolution()
         default:
-            throw WASIAbi.Errno.ENOTSUP
+            return WASIAbi.Timestamp(platformTimeSpec: try Self.cpuTimeClock(id).resolution())
         }
+    }
+
+    /// The host clock behind a CPU-time clock. A host without one, such as one that is itself a
+    /// WASI guest, where wasi-libc only emulates them, gives `ENOTSUP`.
+    private static func cpuTimeClock(_ id: WASIAbi.ClockId) throws -> PlatformClock {
+        #if os(WASI) || os(Windows)
+            throw WASIAbi.Errno.ENOTSUP
+        #else
+            switch id {
+            case .PROCESS_CPUTIME_ID: return .processCPUTime
+            case .THREAD_CPUTIME_ID: return .threadCPUTime
+            default: throw WASIAbi.Errno.EINVAL
+            }
+        #endif
     }
 
     /// Return the time value of a clock.
@@ -1011,7 +1053,7 @@ final class WASIImplementation: Sendable {
         case .MONOTONIC:
             return try monotonicClock.now()
         default:
-            throw WASIAbi.Errno.ENOTSUP
+            return WASIAbi.Timestamp(platformTimeSpec: try Self.cpuTimeClock(id).currentTime())
         }
     }
 
@@ -1467,15 +1509,74 @@ final class WASIImplementation: Sendable {
         return try poll(subscriptions: materializedSubscriptions, events: events, table, memory: memory, now: { try self.clock_time_get(id: $0, precision: 0) })
     }
 
-    /// Shut down socket send and receive channels.
-    /// Since WasmKit has no socket support, any valid fd is not a socket.
-    func sock_shutdown(fd: WASIAbi.Fd) throws {
-        try fdTable.withLock { table in
-            guard table[fd] != nil else {
-                throw WASIAbi.Errno.EBADF
-            }
+    /// Runs `body` with the file at `fd`, which `ENOTSOCK` says cannot be a directory.
+    private func withSocket<R>(
+        _ fd: WASIAbi.Fd, requiring rights: WASIAbi.Rights, _ body: (any WASIFile) throws -> R
+    ) throws -> R {
+        try withEntry(fd, requiring: rights) { entry in
+            guard case .file(let file) = entry else { throw WASIAbi.Errno.ENOTSOCK }
+            return try body(file)
         }
-        throw WASIAbi.Errno.ENOTSOCK
+    }
+
+    /// Accept a new incoming connection on a listening socket.
+    func sock_accept(fd: WASIAbi.Fd, flags: WASIAbi.Fdflags) throws -> WASIAbi.Fd {
+        guard flags.isSubset(of: .NONBLOCK) else { throw WASIAbi.Errno.EINVAL }
+        let accepted = try withSocket(fd, requiring: .SOCK_ACCEPT) { try $0.socketAccept(flags: flags) }
+        do {
+            return try fdTable.withLock { table in try table.push(.file(accepted)) }
+        } catch {
+            try? accepted.close()
+            throw error
+        }
+    }
+
+    /// Receive a message from a socket.
+    func sock_recv<M: GuestMemory>(
+        fd: WASIAbi.Fd, iovs: UnsafeGuestBufferPointer<WASIAbi.IOVec>, flags: WASIAbi.Riflags, memory: M
+    ) throws -> (WASIAbi.Size, WASIAbi.Roflags) {
+        guard flags.isSubset(of: [.RECV_PEEK, .RECV_WAITALL]) else { throw WASIAbi.Errno.EINVAL }
+        return try withSocket(fd, requiring: .FD_READ) { file in
+            try file.socketReceive(into: GuestBuffers(iovs: iovs, memory: memory), flags: flags)
+        }
+    }
+
+    /// Send a message on a socket.
+    func sock_send<M: GuestMemory>(
+        fd: WASIAbi.Fd, iovs: UnsafeGuestBufferPointer<WASIAbi.IOVec>, flags: UInt16, memory: M
+    ) throws -> WASIAbi.Size {
+        // No send flags are defined.
+        guard flags == 0 else { throw WASIAbi.Errno.EINVAL }
+        return try withSocket(fd, requiring: .FD_WRITE) { file in
+            try file.socketSend(vectored: GuestBuffers(iovs: iovs, memory: memory))
+        }
+    }
+
+    /// Shut down socket send and receive channels.
+    func sock_shutdown(fd: WASIAbi.Fd, how: WASIAbi.Sdflags) throws {
+        try withSocket(fd, requiring: .SOCK_SHUTDOWN) { file in
+            guard !how.isEmpty, how.isSubset(of: [.RD, .WR]) else { throw WASIAbi.Errno.EINVAL }
+            try file.socketShutdown(how)
+        }
+    }
+
+    /// Send a signal to the process of the calling thread.
+    ///
+    /// A guest has no way to handle a signal, so it takes its default action: one that would
+    /// end a POSIX process ends the guest, as `proc_exit` does, with 128 plus the signal's
+    /// number as its exit code, as a shell reports it. A signal that is ignored by default, or
+    /// that would stop the process or continue it, does nothing, as nothing could continue it.
+    func proc_raise(signal: UInt32) throws {
+        // WASI's `signal` enumeration: NONE is 0, then HUP to SYS, 1 to 30.
+        switch signal {
+        // NONE; CHLD, CONT, STOP, TSTP, TTIN, TTOU and URG; WINCH.
+        case 0, 16...22, 27:
+            return
+        case 1...30:
+            throw WASIExitCode(code: 128 + signal)
+        default:
+            throw WASIAbi.Errno.EINVAL
+        }
     }
 
     /// Temporarily yield execution of the calling thread.

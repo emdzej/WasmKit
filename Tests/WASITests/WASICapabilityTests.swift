@@ -68,8 +68,7 @@ import WasmTypes
     /// `all` must stay in sync with the capabilities that exist.
     @Test func allCoversEveryImplementedFunction() throws {
         let all = try functions(Capability.all, stubUnlinked: false)
-        // The four unimplemented preview1 entries only ever exist as stubs.
-        let stubOnly: Set<String> = ["proc_raise", "sock_accept", "sock_recv", "sock_send"]
-        #expect(Set(preview1Signatures.map(\.name)).subtracting(all.keys) == stubOnly)
+        // Every preview1 function is implemented.
+        #expect(Set(preview1Signatures.map(\.name)).subtracting(all.keys).isEmpty)
     }
 }
