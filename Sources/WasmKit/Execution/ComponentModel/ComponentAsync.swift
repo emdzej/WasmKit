@@ -98,6 +98,13 @@
                         Unmanaged<Fiber>.fromOpaque(context).takeRetainedValue().run()
                         return nil
                     }, context)
+                #elseif canImport(Musl)
+                    // musl's `pthread_t` is an opaque pointer.
+                    var thread: pthread_t?
+                    let result = pthread_create(&thread, &attributes, { context in
+                        Unmanaged<Fiber>.fromOpaque(context!).takeRetainedValue().run()
+                        return nil
+                    }, context)
                 #else
                     var thread = pthread_t()
                     let result = pthread_create(&thread, &attributes, { context in
