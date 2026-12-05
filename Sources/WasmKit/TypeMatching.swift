@@ -11,6 +11,8 @@ import WasmTypes
 // - A concrete heap type is below `func`, `struct` or `array` by what it
 //   defines, and above that hierarchy's bottom type; two concrete heap types
 //   match iff the first is the second or declares it as a supertype.
+// - An exact heap type, `(exact $t)`, from the custom descriptors proposal, has only `$t` and
+//   the bottom of its hierarchy below it, and is below whatever `$t` is.
 
 extension AbstractHeapType {
     func isSubtype(of other: AbstractHeapType) -> Bool {
@@ -61,7 +63,7 @@ extension TypeRegistry {
     func abstraction(of heapType: HeapType) -> AbstractHeapType {
         switch heapType {
         case .abstract(let type): type
-        case .concrete(let id): definition(of: id).composite.abstractSupertype
+        case .concrete(let id), .exact(let id): definition(of: id).composite.abstractSupertype
         }
     }
 
@@ -75,11 +77,15 @@ extension TypeRegistry {
         switch (type, other) {
         case (.abstract(let type), .abstract(let other)):
             return type.isSubtype(of: other)
-        case (.concrete(let type), .concrete(let other)):
+        case (.concrete(let type), .concrete(let other)), (.exact(let type), .concrete(let other)):
             return isSubtype(type, of: other)
-        case (.concrete(let type), .abstract(let other)):
+        case (.exact(let type), .exact(let other)):
+            return type == other
+        case (.concrete, .exact):
+            return false
+        case (.concrete(let type), .abstract(let other)), (.exact(let type), .abstract(let other)):
             return definition(of: type).composite.abstractSupertype.isSubtype(of: other)
-        case (.abstract(let type), .concrete(let other)):
+        case (.abstract(let type), .concrete(let other)), (.abstract(let type), .exact(let other)):
             return type == definition(of: other).composite.abstractSupertype.bottom
         }
     }

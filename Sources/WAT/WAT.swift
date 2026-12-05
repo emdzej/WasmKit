@@ -475,7 +475,7 @@ func parseWAT(_ parser: inout Parser, features: WasmFeatureSet) throws(WatParser
             case .imported(let importNames):
                 addImport(importNames) { () throws(WatParserError) in
                     let typeIndex = try typesMap.resolveIndex(use: decl.typeUse)
-                    return .function(TypeIndex(typeIndex))
+                    return decl.isExact ? .exactFunction(TypeIndex(typeIndex)) : .function(TypeIndex(typeIndex))
                 }
             }
         case .table(let decl):

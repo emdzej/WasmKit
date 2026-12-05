@@ -183,6 +183,9 @@ extension HeapType: WasmEncodable {
             // Note that the typeIndex is decoded as s33,
             // so we need to encode it as signed.
             encoder.writeSignedLEB128(Int64(typeIndex))
+        case .exact(let typeIndex):
+            encoder.output.append(0x62)
+            encoder.writeUnsignedLEB128(typeIndex)
         }
     }
 }
@@ -235,13 +238,19 @@ extension CompositeType: WasmEncodable {
 
 extension SubType: WasmEncodable {
     package func encode(to encoder: inout Encoder) {
-        if isFinal, supertypes.isEmpty {
-            encoder.encode(body)
-            return
+        if !isFinal || !supertypes.isEmpty {
+            encoder.output.append(isFinal ? 0x4F : 0x50)
+            encoder.encodeVector(supertypes) { index, encoder in
+                encoder.writeUnsignedLEB128(index)
+            }
         }
-        encoder.output.append(isFinal ? 0x4F : 0x50)
-        encoder.encodeVector(supertypes) { index, encoder in
-            encoder.writeUnsignedLEB128(index)
+        if let describes {
+            encoder.output.append(0x4C)
+            encoder.writeUnsignedLEB128(describes)
+        }
+        if let descriptor {
+            encoder.output.append(0x4D)
+            encoder.writeUnsignedLEB128(descriptor)
         }
         encoder.encode(body)
     }
@@ -510,6 +519,9 @@ extension Import: WasmEncodable {
         switch descriptor {
         case .function(let typeIndex):
             encoder.output.append(0x00)
+            encoder.writeUnsignedLEB128(UInt32(typeIndex))
+        case .exactFunction(let typeIndex):
+            encoder.output.append(0x20)
             encoder.writeUnsignedLEB128(UInt32(typeIndex))
         case .table(let tableType):
             encoder.output.append(0x01)
@@ -828,7 +840,7 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
         var importedTagTypes: [Int] = []
         for i in module.imports {
             switch i.descriptor {
-            case .function(let typeIndex): importedFunctionTypes.append(Int(typeIndex))
+            case .function(let typeIndex), .exactFunction(let typeIndex): importedFunctionTypes.append(Int(typeIndex))
             case .tag(let typeIndex): importedTagTypes.append(Int(typeIndex))
             default: break
             }
@@ -857,7 +869,9 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
             let types = module.types
             func subType(at index: Int) -> SubType {
                 if let declared = types[index].declared {
-                    return SubType(isFinal: declared.isFinal, supertypes: declared.supertypes, body: declared.body)
+                    return SubType(
+                        isFinal: declared.isFinal, supertypes: declared.supertypes, body: declared.body,
+                        descriptor: declared.descriptor, describes: declared.describes)
                 }
                 return SubType(isFinal: true, supertypes: [], body: .function(types[index].type.signature))
             }

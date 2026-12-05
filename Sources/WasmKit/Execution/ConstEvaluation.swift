@@ -101,7 +101,8 @@ extension ConstExpression {
                 default: stack.append(.ref(reference))
                 }
             case .structNew(let typeIndex), .structNewDefault(let typeIndex), .arrayNew(let typeIndex),
-                .arrayNewDefault(let typeIndex), .arrayNewFixed(let typeIndex, _):
+                .arrayNewDefault(let typeIndex), .arrayNewFixed(let typeIndex, _),
+                .structNewDesc(let typeIndex), .structNewDefaultDesc(let typeIndex):
                 stack.append(.ref(try Self.allocate(constInst, typeIndex: typeIndex, stack: &stack, context: context)))
             case .refFunc(let functionIndex):
                 stack.append(.ref(try context.functionRef(functionIndex)))
@@ -165,6 +166,28 @@ extension ConstExpression {
                 kind.store(UntypedValue(value).storage, 0, to: pointer)
             }
         }
+        /// The value of the descriptor reference on top of the stack, for `struct.new_desc`.
+        func popDescriptor() throws -> UInt64 {
+            guard case .ref(let reference) = try pop(1).first else {
+                throw WasmKitError(message: .illegalConstExpressionInstruction(instruction))
+            }
+            let value = UntypedValue(.ref(reference))
+            guard !value.isNullRef else { throw Trap(.message(.nullDescriptorReference)) }
+            // Validation of a constant expression leaves the operands' types to evaluation.
+            guard GCBits.isAnyOrExtern(value.storage), GCBits.isObject(value.storage),
+                GCObject.from(bits: value.storage).type.typeID == context.typeRegistry.definition(of: id).descriptor
+            else {
+                throw WasmKitError("type mismatch: the descriptor is not of the type's exact descriptor type")
+            }
+            return value.storage
+        }
+        // A type with a descriptor is allocated with one, and only such a type is.
+        switch instruction {
+        case .structNewDesc, .structNewDefaultDesc:
+            guard type.hasDescriptor else { throw WasmKitError(message: .illegalConstExpressionInstruction(instruction)) }
+        default:
+            guard !type.hasDescriptor else { throw WasmKitError("type with descriptor requires descriptor allocation") }
+        }
         let object: GCObject
         switch instruction {
         case .structNew:
@@ -175,6 +198,15 @@ extension ConstExpression {
             }
         case .structNewDefault:
             object = try context.gcHeap.allocate(type)
+        case .structNewDesc:
+            let descriptor = try popDescriptor()
+            let values = try pop(type.fields.count)
+            object = try context.gcHeap.allocate(type, descriptor: descriptor)
+            for (field, value) in zip(type.fields, values) {
+                store(value, field.kind, at: object.storage + field.offset)
+            }
+        case .structNewDefaultDesc:
+            object = try context.gcHeap.allocate(type, descriptor: try popDescriptor())
         case .arrayNew:
             let length = try popLength()
             guard let value = try pop(1).first else {
@@ -271,6 +303,11 @@ struct ConstExpressionTypeContext {
     let functions: ImmutableArray<InternalFunction>
     /// The types of the globals a constant expression may read.
     var globalTypes: [GlobalType]
+    /// Whether an allocation and a `ref.func` have exact types, as with the custom descriptors
+    /// proposal.
+    var hasExactTypes = false
+    /// The imported functions a reference to does not have the exact type of.
+    var inexactFunctionImports: Set<FunctionIndex> = []
 }
 
 extension ConstExpression {
@@ -306,18 +343,23 @@ extension ConstExpression {
             case .refFunc(let index):
                 guard Int(index) < context.functions.count else { return nil }
                 let function = context.functions[Int(index)]
-                stack.append(.ref(ReferenceType(isNullable: false, heapType: .concrete(typeIndex: function.type.id))))
+                let isExact = context.hasExactTypes && !context.inexactFunctionImports.contains(index)
+                let id = function.type.id
+                stack.append(.ref(ReferenceType(isNullable: false, heapType: isExact ? .exact(typeIndex: id) : .concrete(typeIndex: id))))
             case .refI31:
                 guard stack.popLast() != nil else { return nil }
                 stack.append(.ref(ReferenceType(isNullable: false, heapType: .abstract(.i31))))
             case .structNew(let typeIndex), .structNewDefault(let typeIndex), .arrayNew(let typeIndex),
-                .arrayNewDefault(let typeIndex), .arrayNewFixed(let typeIndex, _):
+                .arrayNewDefault(let typeIndex), .arrayNewFixed(let typeIndex, _),
+                .structNewDesc(let typeIndex), .structNewDefaultDesc(let typeIndex):
                 // Evaluation checks the operands' types.
                 let id = try context.canonicalizer.canonicalID(of: typeIndex).id
                 let operandCount: Int
                 switch (instruction, context.typeRegistry.definition(of: id).composite) {
                 case (.structNew, .structType(let type)): operandCount = type.fields.count
                 case (.structNewDefault, .structType): operandCount = 0
+                case (.structNewDesc, .structType(let type)): operandCount = type.fields.count + 1
+                case (.structNewDefaultDesc, .structType): operandCount = 1
                 case (.arrayNew, .arrayType): operandCount = 2
                 case (.arrayNewDefault, .arrayType): operandCount = 1
                 case (.arrayNewFixed(_, let size), .arrayType): operandCount = Int(size)
@@ -325,7 +367,7 @@ extension ConstExpression {
                 }
                 guard stack.count >= operandCount else { return nil }
                 stack.removeLast(operandCount)
-                stack.append(.ref(ReferenceType(isNullable: false, heapType: .concrete(typeIndex: id))))
+                stack.append(.ref(ReferenceType(isNullable: false, heapType: context.hasExactTypes ? .exact(typeIndex: id) : .concrete(typeIndex: id))))
             case .anyConvertExtern, .externConvertAny:
                 guard case .ref(let operand) = stack.popLast() else { return nil }
                 let heapType: AbstractHeapType = instruction == .anyConvertExtern ? .any : .externRef

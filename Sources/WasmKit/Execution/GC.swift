@@ -117,10 +117,13 @@ final class GCTypeInfo: @unchecked Sendable {
     let fields: [GCField]
     /// The size of a struct, or of an array element.
     let size: Int
+    /// Whether the struct's objects have a descriptor, which their header holds.
+    let hasDescriptor: Bool
 
-    init(typeID: UInt32, supertypeChain: [UInt32], composite: CompositeType) {
+    init(typeID: UInt32, supertypeChain: [UInt32], composite: CompositeType, hasDescriptor: Bool = false) {
         self.typeID = typeID
         self.supertypeChain = supertypeChain
+        self.hasDescriptor = hasDescriptor
         func field(_ type: FieldType, offset: Int) -> GCField {
             let isReference: Bool
             if case .value(.ref) = type.storage { isReference = true } else { isReference = false }
@@ -167,7 +170,9 @@ final class GCTypeInfo: @unchecked Sendable {
 
 struct GCObjectHeader {
     unowned(unsafe) let type: GCTypeInfo
-    /// The number of elements of an array; zero for a struct.
+    /// The number of elements of an array; for a struct, the value of a reference to its
+    /// descriptor's address if its type has one (the custom descriptors proposal), and zero
+    /// otherwise.
     let length: Int
 }
 
@@ -175,6 +180,8 @@ struct GCObjectHeader {
 final class GCObject: ManagedBuffer<GCObjectHeader, UInt64> {
     var type: GCTypeInfo { header.type }
     var length: Int { header.length }
+    /// The value of a reference to the struct's descriptor, for a type with one.
+    var descriptorBits: UInt64 { AnyReference.anyTag | UInt64(UInt(bitPattern: header.length)) }
 
     @inline(__always)
     var storage: UnsafeMutableRawPointer {
@@ -248,7 +255,8 @@ extension AnyReference {
 ///
 /// Bits 0 to 31 hold a concrete type's canonical ID, 32 to 39 the raw value of an abstract heap
 /// type or `0xFF` for a concrete one, bit 40 whether null matches, 41 and 42 what a concrete type
-/// defines, and 48 to 55 its depth below the root of its supertypes.
+/// defines, 43 whether only the type itself matches, not its subtypes (an exact type), and 48 to
+/// 55 its depth below the root of its supertypes.
 struct CastTarget {
     let rawValue: UInt64
 
@@ -266,7 +274,7 @@ struct CastTarget {
         switch type.heapType {
         case .abstract(let heapType):
             rawValue |= UInt64(heapType.rawValue) << 32
-        case .concrete(let id):
+        case .concrete(let id), .exact(let id):
             let definition = registry.definition(of: id)
             let kind: Kind
             switch definition.composite {
@@ -275,6 +283,7 @@ struct CastTarget {
             case .arrayType: kind = .arrayType
             }
             rawValue |= UInt64(id) | Self.concrete << 32 | kind.rawValue << 41 | UInt64(definition.depth) << 48
+            if case .exact = type.heapType { rawValue |= 1 << 43 }
         }
         self.rawValue = rawValue
     }
@@ -283,6 +292,7 @@ struct CastTarget {
     private var heapTypeRawValue: UInt64 { (rawValue >> 32) & 0xFF }
     private var isNullable: Bool { rawValue & (1 << 40) != 0 }
     private var depth: Int { Int((rawValue >> 48) & 0xFF) }
+    private var isExact: Bool { rawValue & (1 << 43) != 0 }
 
     /// Whether `value`, a reference of the target's hierarchy, is of the target type.
     func matches(_ value: UntypedValue, registry: TypeRegistry) -> Bool {
@@ -292,10 +302,11 @@ struct CastTarget {
             switch Kind(rawValue: (rawValue >> 41) & 0b11) {
             case .function:
                 let actual = InternalFunction(bitPattern: Int(truncatingIfNeeded: bits)).type.id
-                return actual == typeID || registry.isSubtype(actual, of: typeID)
+                return actual == typeID || (!isExact && registry.isSubtype(actual, of: typeID))
             case .structType, .arrayType:
-                return GCBits.isAnyOrExtern(bits) && GCBits.isObject(bits)
-                    && GCObject.from(bits: bits).type.isSubtype(of: typeID, depth: depth)
+                guard GCBits.isAnyOrExtern(bits), GCBits.isObject(bits) else { return false }
+                let type = GCObject.from(bits: bits).type
+                return isExact ? type.typeID == typeID : type.isSubtype(of: typeID, depth: depth)
             case nil:
                 return false
             }
@@ -374,10 +385,21 @@ final class GCHeap {
         return try allocate(type, length: length)
     }
 
+    /// Allocates a struct of a type with a descriptor, `descriptor` being the value of a non-null
+    /// reference to it.
+    func allocate(_ type: GCTypeInfo, descriptor: UInt64) throws -> GCObject {
+        // The descriptor is an object, so its address is all its value holds besides the tag.
+        try allocate(type, length: 0, header: Int(bitPattern: UInt(truncatingIfNeeded: descriptor & ~AnyReference.anyTag)))
+    }
+
     /// Allocates an object of `type` with its fields or elements zeroed, and its references null.
     ///
     /// - Parameter length: The number of elements of an array.
     func allocate(_ type: GCTypeInfo, length: Int = 0) throws -> GCObject {
+        try allocate(type, length: length, header: length)
+    }
+
+    private func allocate(_ type: GCTypeInfo, length: Int, header: Int) throws -> GCObject {
         let (size, overflow) = type.isArray ? length.multipliedReportingOverflow(by: type.size) : (type.size, false)
         guard !overflow, size <= Self.byteLimit else {
             throw Trap(.message(.gcAllocationTooLarge))
@@ -393,7 +415,7 @@ final class GCHeap {
         }
         let wordCount = (size + 7) / 8
         let object = unsafeDowncast(
-            GCObject.create(minimumCapacity: wordCount) { _ in GCObjectHeader(type: type, length: length) },
+            GCObject.create(minimumCapacity: wordCount) { _ in GCObjectHeader(type: type, length: header) },
             to: GCObject.self)
         let storage = object.storage
         storage.initializeMemory(as: UInt64.self, repeating: 0, count: wordCount)
@@ -509,6 +531,9 @@ struct GCMarker {
                     visit(elements[element])
                 }
             } else {
+                if type.hasDescriptor {
+                    visit(object.descriptorBits)
+                }
                 for field in type.fields where field.isReference {
                     visit((object.storage + field.offset).loadUnaligned(as: UInt64.self))
                 }

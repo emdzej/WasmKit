@@ -55,6 +55,16 @@ wabt 1.0.42.
   base (`SharedMemoryStorage.isInBoundsAfterGrowth`) and checks against its current size before
   it traps. Growth commits whole host pages, whose bytes past the end no access reaches.
   `WasmFeatureSet.Feature` has a new case, which breaks an exhaustive `switch` over it.
+- **Custom descriptors:** behind `WasmFeatureSet.customDescriptors`, with its testsuite run as
+  part of the spec tests. An exact heap type is `HeapType.exact(typeIndex:)`, an exact function
+  import `ImportDescriptor.exactFunction`, and a type's `(descriptor)` and `(describes)` clauses
+  `SubType.descriptor` and `SubType.describes`, all part of a group's canonical key. A struct's
+  descriptor lives in its object's header, in the word an array's length takes, so an object
+  grows by nothing; the collector traces it. With the feature, allocations and `ref.func` push
+  exact types, and a branching cast needs its two types in one hierarchy only, not one below the
+  other. `br_on_cast_desc_eq` traps on a null descriptor before it branches, by a
+  `checkDescriptor` instruction ahead of the branch. The new `HeapType`, `ImportDescriptor` and
+  `WasmFeatureSet.Feature` cases break an exhaustive `switch` over them.
 - **Compact import section:** the binary parser flattens a group of imports into the
   `Import`s it stands for, so nothing after it knows of groups. It is not behind a feature flag:
   an empty import name followed by `0x7F` or `0x7E` was a malformed import kind before, and no

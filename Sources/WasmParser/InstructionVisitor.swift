@@ -462,6 +462,10 @@ public enum Instruction: Equatable, Sendable {
         case refCast
         case refCastNull
     }
+    public enum RefCastDescEq: Equatable, Sendable {
+        case refCastDescEq
+        case refCastDescEqNull
+    }
     case `unreachable`
     case `nop`
     case `block`(blockType: BlockType)
@@ -611,6 +615,12 @@ public enum Instruction: Equatable, Sendable {
     case `refCast`(Instruction.RefCast, type: HeapType)
     case `brOnCast`(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
     case `brOnCastFail`(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
+    case `structNewDesc`(typeIndex: UInt32)
+    case `structNewDefaultDesc`(typeIndex: UInt32)
+    case `refGetDesc`(typeIndex: UInt32)
+    case `refCastDescEq`(Instruction.RefCastDescEq, type: HeapType)
+    case `brOnCastDescEq`(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
+    case `brOnCastDescEqFail`(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
 }
 
 /// A visitor that visits all instructions by a single visit method.
@@ -769,6 +779,12 @@ extension AnyInstructionVisitor {
     public mutating func visitRefCast(_ refCast: Instruction.RefCast, type: HeapType) throws(VisitorError) { return try self.visit(.refCast(refCast, type: type)) }
     public mutating func visitBrOnCast(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) { return try self.visit(.brOnCast(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)) }
     public mutating func visitBrOnCastFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) { return try self.visit(.brOnCastFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)) }
+    public mutating func visitStructNewDesc(typeIndex: UInt32) throws(VisitorError) { return try self.visit(.structNewDesc(typeIndex: typeIndex)) }
+    public mutating func visitStructNewDefaultDesc(typeIndex: UInt32) throws(VisitorError) { return try self.visit(.structNewDefaultDesc(typeIndex: typeIndex)) }
+    public mutating func visitRefGetDesc(typeIndex: UInt32) throws(VisitorError) { return try self.visit(.refGetDesc(typeIndex: typeIndex)) }
+    public mutating func visitRefCastDescEq(_ refCastDescEq: Instruction.RefCastDescEq, type: HeapType) throws(VisitorError) { return try self.visit(.refCastDescEq(refCastDescEq, type: type)) }
+    public mutating func visitBrOnCastDescEq(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) { return try self.visit(.brOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)) }
+    public mutating func visitBrOnCastDescEqFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) { return try self.visit(.brOnCastDescEqFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)) }
 }
 
 /// A visitor for WebAssembly instructions.
@@ -1079,6 +1095,18 @@ public protocol InstructionVisitor: ~Copyable {
     mutating func visitBrOnCast(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError)
     /// Visiting `br_on_cast_fail` instruction.
     mutating func visitBrOnCastFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError)
+    /// Visiting `struct.new_desc` instruction.
+    mutating func visitStructNewDesc(typeIndex: UInt32) throws(VisitorError)
+    /// Visiting `struct.new_default_desc` instruction.
+    mutating func visitStructNewDefaultDesc(typeIndex: UInt32) throws(VisitorError)
+    /// Visiting `ref.get_desc` instruction.
+    mutating func visitRefGetDesc(typeIndex: UInt32) throws(VisitorError)
+    /// Visiting `refCastDescEq` category instruction.
+    mutating func visitRefCastDescEq(_: Instruction.RefCastDescEq, type: HeapType) throws(VisitorError)
+    /// Visiting `br_on_cast_desc_eq` instruction.
+    mutating func visitBrOnCastDescEq(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError)
+    /// Visiting `br_on_cast_desc_eq_fail` instruction.
+    mutating func visitBrOnCastDescEqFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError)
     /// Returns: `true` if the parser should silently proceed parsing.
     mutating func visitUnknown(_ opcode: [UInt8]) throws(VisitorError) -> Bool
 }
@@ -1242,6 +1270,12 @@ extension InstructionVisitor where Self: ~Copyable {
         case let .refCast(refCast, type): return try visitRefCast(refCast, type: type)
         case let .brOnCast(relativeDepth, castFrom, castTo): return try visitBrOnCast(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
         case let .brOnCastFail(relativeDepth, castFrom, castTo): return try visitBrOnCastFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
+        case let .structNewDesc(typeIndex): return try visitStructNewDesc(typeIndex: typeIndex)
+        case let .structNewDefaultDesc(typeIndex): return try visitStructNewDefaultDesc(typeIndex: typeIndex)
+        case let .refGetDesc(typeIndex): return try visitRefGetDesc(typeIndex: typeIndex)
+        case let .refCastDescEq(refCastDescEq, type): return try visitRefCastDescEq(refCastDescEq, type: type)
+        case let .brOnCastDescEq(relativeDepth, castFrom, castTo): return try visitBrOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
+        case let .brOnCastDescEqFail(relativeDepth, castFrom, castTo): return try visitBrOnCastDescEqFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
         }
     }
 }
@@ -1397,6 +1431,12 @@ extension InstructionVisitor where Self: ~Copyable {
     public mutating func visitRefCast(_ refCast: Instruction.RefCast, type: HeapType) throws(VisitorError) {}
     public mutating func visitBrOnCast(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {}
     public mutating func visitBrOnCastFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {}
+    public mutating func visitStructNewDesc(typeIndex: UInt32) throws(VisitorError) {}
+    public mutating func visitStructNewDefaultDesc(typeIndex: UInt32) throws(VisitorError) {}
+    public mutating func visitRefGetDesc(typeIndex: UInt32) throws(VisitorError) {}
+    public mutating func visitRefCastDescEq(_ refCastDescEq: Instruction.RefCastDescEq, type: HeapType) throws(VisitorError) {}
+    public mutating func visitBrOnCastDescEq(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {}
+    public mutating func visitBrOnCastDescEqFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {}
     public mutating func visitUnknown(_ opcode: [UInt8]) throws(VisitorError) -> Bool { false }
 }
 

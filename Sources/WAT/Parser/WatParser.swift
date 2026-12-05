@@ -97,6 +97,9 @@ struct WatParser {
         var fieldNames: [String: Int] = [:]
         /// The `(@name "...")` of each field that has one, by field index.
         var fieldNameAnnotations: [Int: String] = [:]
+        /// The custom descriptors proposal's `(descriptor $t)` and `(describes $t)`.
+        var descriptor: UInt32? = nil
+        var describes: UInt32? = nil
     }
 
     struct ResolvedComposite {
@@ -139,6 +142,9 @@ struct WatParser {
         var exports: [String]
         var typeUse: TypeUse
         var kind: FunctionKind
+        /// Whether an imported function is of exactly its type, `(exact typeuse)`, from the custom
+        /// descriptors proposal.
+        var isExact = false
 
         var importNames: WatParser.ImportNames? {
             switch kind {
@@ -345,7 +351,14 @@ struct WatParser {
             let nameAnnotation = try parser.takeBindingNameAnnotation("function")
             let exports = try inlineExports()
             let importNames = try inlineImport()
+            var isExact = false
+            if importNames != nil {
+                isExact = try parser.takeParenBlockStart("exact")
+            }
             let typeUse = try typeUse(mayHaveName: true)
+            if isExact {
+                try parser.expect(.rightParen)
+            }
             let functionKind: FunctionKind
             if let importNames = importNames {
                 functionKind = .imported(importNames)
@@ -353,7 +366,8 @@ struct WatParser {
                 let locals = try self.locals()
                 functionKind = .definition(locals: locals, body: parser.lexer)
             }
-            kind = .function(FunctionDecl(id: id, nameAnnotation: nameAnnotation, exports: exports, typeUse: typeUse, kind: functionKind))
+            kind = .function(
+                FunctionDecl(id: id, nameAnnotation: nameAnnotation, exports: exports, typeUse: typeUse, kind: functionKind, isExact: isExact))
             try parser.skipParenBlock()
         case "table":
             let id = try parser.takeId()
@@ -665,10 +679,15 @@ struct WatParser {
         if try parser.takeParenBlockStart("func") {
             let id = try takeId()
             let nameAnnotation = try parser.takeBindingNameAnnotation("function")
+            // `(exact typeuse)`, from the custom descriptors proposal.
+            let isExact = try parser.takeParenBlockStart("exact")
+            let typeUse = try typeUse(mayHaveName: true)
+            if isExact {
+                try parser.expect(.rightParen)
+            }
             kind = .function(
                 FunctionDecl(
-                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: try typeUse(mayHaveName: true),
-                    kind: .imported(importNames)))
+                    id: id, nameAnnotation: nameAnnotation, exports: [], typeUse: typeUse, kind: .imported(importNames), isExact: isExact))
         } else if try parser.takeParenBlockStart("table") {
             let id = try takeId()
             let nameAnnotation = try parser.takeBindingNameAnnotation("table")
@@ -886,31 +905,40 @@ struct WatParser {
         }
     }
 
-    /// subtype ::= '(' 'sub' 'final'? typeidx* comptype ')' | comptype
+    /// subtype ::= '(' 'sub' 'final'? typeidx* describes? descriptor? comptype ')'
+    ///           | describes? descriptor? comptype
     mutating func subTypeDecl(id: Name?) throws(WatParserError) -> SubTypeDecl {
-        guard try parser.takeParenBlockStart("sub") else {
-            let sub = try compositeType().map {
-                ResolvedSubType(
-                    isFinal: true, supertypes: [], body: $0.composite,
-                    parameterNames: $0.parameterNames, fieldNames: $0.fieldNames,
-                    fieldNameAnnotations: $0.fieldNameAnnotations)
-            }
-            return SubTypeDecl(id: id, sub: sub)
-        }
-        let isFinal = try parser.takeKeyword("final")
+        let isSub = try parser.takeParenBlockStart("sub")
+        let isFinal = isSub ? try parser.takeKeyword("final") : true
         var supertypeUses: [Parser.IndexOrId] = []
-        while let use = try parser.takeIndexOrId() {
+        while isSub, let use = try parser.takeIndexOrId() {
             supertypeUses.append(use)
         }
+        // The custom descriptors proposal's clauses, `describes` before `descriptor`.
+        var describesUse: Parser.IndexOrId?
+        var descriptorUse: Parser.IndexOrId?
+        if try parser.takeParenBlockStart("describes") {
+            describesUse = try parser.expectIndexOrId()
+            try parser.expect(.rightParen)
+        }
+        if try parser.takeParenBlockStart("descriptor") {
+            descriptorUse = try parser.expectIndexOrId()
+            try parser.expect(.rightParen)
+        }
         let composite = try compositeType()
-        try parser.expect(.rightParen)
+        if isSub {
+            try parser.expect(.rightParen)
+        }
         let sub = UnresolvedType<ResolvedSubType> { (resolveIndex: UnresolvedType<ResolvedSubType>.IndexResolver) throws(WatParserError) in
             let resolved = try composite.resolve(resolveIndex)
             let supertypes = try supertypeUses.map { use throws(WatParserError) in try UInt32(resolveIndex(use)) }
-            return ResolvedSubType(
+            var type = ResolvedSubType(
                 isFinal: isFinal, supertypes: supertypes, body: resolved.composite,
                 parameterNames: resolved.parameterNames, fieldNames: resolved.fieldNames,
                 fieldNameAnnotations: resolved.fieldNameAnnotations)
+            if let describesUse { type.describes = try UInt32(resolveIndex(describesUse)) }
+            if let descriptorUse { type.descriptor = try UInt32(resolveIndex(descriptorUse)) }
+            return type
         }
         return SubTypeDecl(id: id, sub: sub)
     }
@@ -1127,6 +1155,13 @@ struct WatParser {
         } else if let id = try parser.takeIndexOrId() {
             return UnresolvedType(make: { (resolveIndex: UnresolvedType<HeapType>.IndexResolver) throws(WatParserError) in
                 try .concrete(typeIndex: UInt32(resolveIndex(id)))
+            })
+        } else if try parser.takeParenBlockStart("exact") {
+            // The custom descriptors proposal's exact heap type.
+            let id = try parser.expectIndexOrId()
+            try parser.expect(.rightParen)
+            return UnresolvedType(make: { (resolveIndex: UnresolvedType<HeapType>.IndexResolver) throws(WatParserError) in
+                try .exact(typeIndex: UInt32(resolveIndex(id)))
             })
         }
         throw WatParserError("expected heap type", location: parser.lexer.location())

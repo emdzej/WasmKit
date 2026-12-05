@@ -48,6 +48,17 @@ public enum AbstractHeapType: UInt8, Equatable, Hashable, Sendable {
 public enum HeapType: Equatable, Hashable, Sendable {
     case abstract(AbstractHeapType)
     case concrete(typeIndex: UInt32)
+    /// The type at an index, and none of its subtypes: `(exact $t)`, from the custom
+    /// descriptors proposal.
+    case exact(typeIndex: UInt32)
+
+    /// The index of a concrete or exact type.
+    public var typeIndex: UInt32? {
+        switch self {
+        case .abstract: nil
+        case .concrete(let index), .exact(let index): index
+        }
+    }
 
     public static var funcRef: HeapType {
         return .abstract(.funcRef)
@@ -160,11 +171,18 @@ public struct SubType: Equatable, Hashable, Sendable {
     public var isFinal: Bool
     public var supertypes: [UInt32]
     public var body: CompositeType
+    /// The type of the descriptor each object of this struct type has, from the custom
+    /// descriptors proposal: `(descriptor $t)`.
+    public var descriptor: UInt32?
+    /// The struct type whose objects this struct type describes: `(describes $t)`.
+    public var describes: UInt32?
 
-    public init(isFinal: Bool, supertypes: [UInt32], body: CompositeType) {
+    public init(isFinal: Bool, supertypes: [UInt32], body: CompositeType, descriptor: UInt32? = nil, describes: UInt32? = nil) {
         self.isFinal = isFinal
         self.supertypes = supertypes
         self.body = body
+        self.descriptor = descriptor
+        self.describes = describes
     }
 }
 

@@ -518,7 +518,7 @@ extension WASTRunContext {
                 case .abstract(.any), .abstract(.eq), .abstract(.i31), .abstract(.structRef), .abstract(.arrayRef),
                     .abstract(.noneRef):
                     return .ref(.any(nil))
-                case .concrete:
+                case .concrete, .exact:
                     throw SpectestError("concrete ref.null is not supported yet")
                 }
             case .refExtern(let value): return .ref(.extern(Int(value)))
@@ -585,6 +585,12 @@ extension WASTRunContext {
         }
         if rootPath.hasSuffix("extended-name-section/custom") {
             // The proposal's tests name struct fields and `rec` types.
+            features.insert(.gc)
+            features.insert(.functionReferences)
+        }
+        if rootPath.hasSuffix("custom-descriptors") {
+            // The proposal's struct types and the casts it extends are those of GC.
+            features.insert(.customDescriptors)
             features.insert(.gc)
             features.insert(.functionReferences)
         }

@@ -627,6 +627,7 @@ extension WasmFeatureSet.Feature {
         case .multiMemory: "multi-memory"
         case .gc: "gc"
         case .customPageSizes: "custom-page-sizes"
+        case .customDescriptors: "custom-descriptors"
         }
     }
 }

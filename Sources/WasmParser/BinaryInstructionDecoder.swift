@@ -266,6 +266,18 @@ protocol BinaryInstructionDecoder {
     @inlinable mutating func visitBrOnCast() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
     /// Decode `br_on_cast_fail` immediates
     @inlinable mutating func visitBrOnCastFail() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
+    /// Decode `struct.new_desc` immediates
+    @inlinable mutating func visitStructNewDesc() throws(WasmParserError) -> UInt32
+    /// Decode `struct.new_default_desc` immediates
+    @inlinable mutating func visitStructNewDefaultDesc() throws(WasmParserError) -> UInt32
+    /// Decode `ref.get_desc` immediates
+    @inlinable mutating func visitRefGetDesc() throws(WasmParserError) -> UInt32
+    /// Decode `refCastDescEq` category immediates
+    @inlinable mutating func visitRefCastDescEq(_: Instruction.RefCastDescEq) throws(WasmParserError) -> HeapType
+    /// Decode `br_on_cast_desc_eq` immediates
+    @inlinable mutating func visitBrOnCastDescEq() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
+    /// Decode `br_on_cast_desc_eq_fail` immediates
+    @inlinable mutating func visitBrOnCastDescEqFail() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType)
 }
 
 @inlinable
@@ -808,6 +820,27 @@ func parseBinaryInstruction(
             return .i31GetS
         case 0x1E:
             return .i31GetU
+        case 0x20:
+            let (typeIndex) = try decoder.visitStructNewDesc()
+            return .structNewDesc(typeIndex: typeIndex)
+        case 0x21:
+            let (typeIndex) = try decoder.visitStructNewDefaultDesc()
+            return .structNewDefaultDesc(typeIndex: typeIndex)
+        case 0x22:
+            let (typeIndex) = try decoder.visitRefGetDesc()
+            return .refGetDesc(typeIndex: typeIndex)
+        case 0x23:
+            let (type) = try decoder.visitRefCastDescEq(.refCastDescEq)
+            return .refCastDescEq(.refCastDescEq, type: type)
+        case 0x24:
+            let (type) = try decoder.visitRefCastDescEq(.refCastDescEqNull)
+            return .refCastDescEq(.refCastDescEqNull, type: type)
+        case 0x25:
+            let (relativeDepth, castFrom, castTo) = try decoder.visitBrOnCastDescEq()
+            return .brOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
+        case 0x26:
+            let (relativeDepth, castFrom, castTo) = try decoder.visitBrOnCastDescEqFail()
+            return .brOnCastDescEqFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
         default:
             try decoder.throwUnknown(prefix: opcode0, opcode: opcode1)
         }

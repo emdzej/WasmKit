@@ -102,7 +102,12 @@ func parseModule<Source: ByteStreamSource>(parser: consuming WasmParser.Parser<S
     }
 
     if let hints = customSections.first(where: { $0.name == BranchHints.sectionName }) {
-        let importedFunctionCount = imports.count { if case .function = $0.descriptor { true } else { false } }
+        let importedFunctionCount = imports.count {
+            switch $0.descriptor {
+            case .function, .exactFunction: true
+            default: false
+            }
+        }
         try BranchHints.validate(section: hints.bytes, importedFunctionCount: importedFunctionCount, codes: codes)
     }
 

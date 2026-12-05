@@ -31,7 +31,7 @@ public func fuzzInstantiation(bytes: [UInt8]) throws {
     for importEntry in module.imports {
         let value: ExternalValueConvertible
         switch importEntry.descriptor {
-        case .function(let typeIndex):
+        case .function(let typeIndex), .exactFunction(let typeIndex):
             guard let type = module.functionType(at: typeIndex) else {
                 // Skip if import type index does not name a function type
                 return

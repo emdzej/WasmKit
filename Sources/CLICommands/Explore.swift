@@ -30,7 +30,7 @@ package struct Explore: ParsableCommand {
         var imports: Imports = [:]
         for importEntry in module.imports {
             switch importEntry.descriptor {
-            case .function(let typeIndex):
+            case .function(let typeIndex), .exactFunction(let typeIndex):
                 guard let type = module.functionType(at: typeIndex) else {
                     fatalError("Import \(importEntry) has no function type")
                 }

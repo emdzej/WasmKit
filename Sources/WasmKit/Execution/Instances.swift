@@ -86,6 +86,9 @@ package struct InstanceEntity /* : ~Copyable */ {
     var dataSegments: ImmutableArray<InternalDataSegment>
     var exports: [ExternalName: InternalExternalValue]
     var functionRefs: Set<FunctionIndex>
+    /// The imported functions a reference to does not have the exact type of, from the custom
+    /// descriptors proposal: those imported without `exact`.
+    var inexactFunctionImports: Set<FunctionIndex> = []
     var features: WasmFeatureSet
     var dataCount: UInt32?
     var isDebuggable: Bool
@@ -1415,6 +1418,7 @@ extension InternalInstance {
     var dataSegments: ImmutableArray<InternalDataSegment> { withValue { $0.dataSegments } }
     var exports: [ExternalName: InternalExternalValue] { withValue { $0.exports } }
     var functionRefs: Set<FunctionIndex> { withValue { $0.functionRefs } }
+    var inexactFunctionImports: Set<FunctionIndex> { withValue { $0.inexactFunctionImports } }
     var features: WasmFeatureSet { withValue { $0.features } }
     var isDebuggable: Bool { withValue { $0.isDebuggable } }
 }

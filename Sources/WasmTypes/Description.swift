@@ -28,6 +28,7 @@ extension HeapType: CustomStringConvertible {
         switch self {
         case .abstract(let type): return type.description
         case .concrete(let typeIndex): return "$\(typeIndex)"
+        case .exact(let typeIndex): return "(exact $\(typeIndex))"
         }
     }
 }
@@ -48,7 +49,7 @@ extension ReferenceType: CustomStringConvertible {
             case .abstract(.noExtern): return "nullexternref"
             case .abstract(.noFunc): return "nullfuncref"
             case .abstract(.noExn): return "nullexnref"
-            case .concrete: break
+            case .concrete, .exact: break
             }
         }
         return "(ref \(isNullable ? "null " : "")\(heapType))"

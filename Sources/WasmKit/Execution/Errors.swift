@@ -175,6 +175,8 @@ extension TrapReason.Message {
     static var nullI31Reference: Self { Self("null i31 reference") }
     static var arrayOutOfBounds: Self { Self("out of bounds array access") }
     static var castFailure: Self { Self("cast failure") }
+    static var nullDescriptorReference: Self { Self("null descriptor reference") }
+    static var descriptorCastFailure: Self { Self("descriptor cast failure") }
     static var gcAllocationTooLarge: Self { Self("out of memory: the store's structs and arrays would take more than \(GCHeap.byteLimit) bytes") }
     static func gcHeapGrowthDenied(byteSize: Int) -> Self {
         Self("out of memory: the resource limiter denied the store's structs and arrays \(byteSize) bytes")
@@ -224,7 +226,7 @@ extension WasmKitError.Message {
     static func incompatibleType(_ importEntry: Import, entity: InternalExternalValue) -> Self {
         let expected: String
         switch importEntry.descriptor {
-        case .function:
+        case .function, .exactFunction:
             expected = "function"
         case .global:
             expected = "global"

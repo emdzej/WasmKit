@@ -35,6 +35,11 @@ extension WasmKitError.Message {
 struct DefinedType: Sendable {
     let composite: CompositeType
     let isFinal: Bool
+    /// The canonical ID of the type describing this one's objects, from the custom descriptors
+    /// proposal.
+    let descriptor: UInt32?
+    /// The canonical ID of the type whose objects this one describes.
+    let describes: UInt32?
     /// The type's supertypes from the root of its hierarchy down to the type itself.
     let supertypeChain: [UInt32]
     /// The layout of the type's objects, for a struct or an array type.
@@ -122,10 +127,14 @@ final class TypeRegistry: Sendable {
                 switch composite {
                 case .function: gcType = nil
                 case .structType, .arrayType:
-                    gcType = GCTypeInfo(typeID: UInt32(state.definitions.count), supertypeChain: chain, composite: composite)
+                    gcType = GCTypeInfo(
+                        typeID: UInt32(state.definitions.count), supertypeChain: chain, composite: composite,
+                        hasDescriptor: type.descriptor != nil)
                 }
                 state.definitions.append(
-                    DefinedType(composite: composite, isFinal: type.isFinal, supertypeChain: chain, gcType: gcType))
+                    DefinedType(
+                        composite: composite, isFinal: type.isFinal, descriptor: type.descriptor.map(resolve),
+                        describes: type.describes.map(resolve), supertypeChain: chain, gcType: gcType))
             }
             state.groups[key] = first
             return first
@@ -166,13 +175,29 @@ struct TypeCanonicalizer {
                     guard supertype < ownIndex else { throw WasmKitError(message: .unknownType(supertype)) }
                     supertypes.append(try keyIndex(supertype))
                 }
-                key.append(SubType(isFinal: type.isFinal, supertypes: supertypes, body: try type.body.mapTypeIndices(keyIndex)))
+                // A type and its descriptor are defined together, and the described one first.
+                var descriptor: UInt32?
+                if let index = type.descriptor {
+                    guard (groupStart..<groupEnd).contains(index) else { throw WasmKitError("descriptor type is outside rec group") }
+                    descriptor = TypeRegistry.groupRelativeFlag | (index - groupStart)
+                }
+                var describes: UInt32?
+                if let index = type.describes {
+                    guard (groupStart..<groupEnd).contains(index) else { throw WasmKitError("described type is outside rec group") }
+                    guard index < ownIndex else { throw WasmKitError("forward use of described type") }
+                    describes = TypeRegistry.groupRelativeFlag | (index - groupStart)
+                }
+                key.append(
+                    SubType(
+                        isFinal: type.isFinal, supertypes: supertypes, body: try type.body.mapTypeIndices(keyIndex),
+                        descriptor: descriptor, describes: describes))
             }
             let first = registry.register(group: key)
             for offset in 0..<UInt32(group.types.count) {
                 typeIDs.append(InternedFuncType(id: first + offset))
             }
             for id in first..<first + UInt32(group.types.count) {
+                try registry.validateDescriptors(of: id)
                 try registry.validateSupertype(of: id)
             }
         }
@@ -194,11 +219,12 @@ struct TypeCanonicalizer {
         switch heapType {
         case .abstract: return heapType
         case .concrete(let index): return .concrete(typeIndex: try canonicalID(of: index).id)
+        case .exact(let index): return .exact(typeIndex: try canonicalID(of: index).id)
         }
     }
 
     func canonicalize(_ type: ReferenceType) throws(WasmKitError) -> ReferenceType {
-        guard case .concrete = type.heapType else { return type }
+        guard type.heapType.typeIndex != nil else { return type }
         return ReferenceType(isNullable: type.isNullable, heapType: try canonicalize(type.heapType))
     }
 
@@ -247,19 +273,64 @@ extension TypeRegistry {
         guard isSubtype(type.composite, of: supertype.composite) else {
             throw WasmKitError("sub type \(id) does not match its supertype")
         }
+        // A subtype is described, or describes, exactly when its supertype does, by a subtype
+        // of what describes or is described by the supertype.
+        switch (type.descriptor, supertype.descriptor) {
+        case (nil, nil): break
+        case (let descriptor?, let superDescriptor?):
+            guard isSubtype(descriptor, of: superDescriptor) else {
+                throw WasmKitError("descriptor type \(descriptor) does not match")
+            }
+        default:
+            throw WasmKitError("sub type \(id) does not match its supertype")
+        }
+        switch (type.describes, supertype.describes) {
+        case (nil, nil): break
+        case (let described?, let superDescribed?):
+            guard isSubtype(described, of: superDescribed) else {
+                throw WasmKitError("described type \(described) does not match")
+            }
+        default:
+            throw WasmKitError("sub type \(id) does not match its supertype")
+        }
+    }
+
+    /// Checks that a struct type and its descriptor name each other, and are final alike.
+    fileprivate func validateDescriptors(of id: UInt32) throws(WasmKitError) {
+        let type = definition(of: id)
+        if let descriptor = type.descriptor {
+            guard case .structType = type.composite else { throw WasmKitError("descriptor type must be a struct") }
+            let descriptorType = definition(of: descriptor)
+            guard descriptorType.describes == id else { throw WasmKitError("type is not described by its descriptor") }
+            guard descriptorType.isFinal == type.isFinal else {
+                throw WasmKitError("descriptor and described types have mismatched finality")
+            }
+        }
+        if let described = type.describes {
+            guard case .structType = type.composite else { throw WasmKitError("described type must be a struct") }
+            guard definition(of: described).descriptor == id else {
+                throw WasmKitError("described type is not described by descriptor")
+            }
+        }
     }
 }
 
 extension ValueType {
     /// Whether the type refers to a type in a type section.
     fileprivate var hasConcreteHeapType: Bool {
-        guard case .ref(let referenceType) = self, case .concrete = referenceType.heapType else { return false }
-        return true
+        guard case .ref(let referenceType) = self else { return false }
+        return referenceType.heapType.typeIndex != nil
     }
 
     fileprivate func mapTypeIndices<E: Error>(_ transform: (UInt32) throws(E) -> UInt32) throws(E) -> ValueType {
-        guard case .ref(let referenceType) = self, case .concrete(let index) = referenceType.heapType else { return self }
-        return .ref(ReferenceType(isNullable: referenceType.isNullable, heapType: .concrete(typeIndex: try transform(index))))
+        guard case .ref(let referenceType) = self else { return self }
+        let heapType: HeapType
+        switch referenceType.heapType {
+        case .abstract: return self
+        case .concrete(let index): heapType = .concrete(typeIndex: try transform(index))
+        case .exact(let index): heapType = .exact(typeIndex: try transform(index))
+        }
+        return .ref(ReferenceType(isNullable: referenceType.isNullable, heapType: heapType))
     }
 }
 

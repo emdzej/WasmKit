@@ -727,8 +727,15 @@ extension Execution {
         case 1012: return try self.execute_refCast(sp: &sp, pc: &pc, md: &md, ms: &ms)
         case 1013: return self.execute_brIfCast(sp: &sp, pc: &pc, md: &md, ms: &ms)
         case 1014: return self.execute_brIfNotCast(sp: &sp, pc: &pc, md: &md, ms: &ms)
-        case 1015: return self.execute_selectMemory(sp: &sp, pc: &pc, md: &md, ms: &ms)
-        case 1016: return self.execute_selectSharedMemory(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1015: return try self.execute_structNewDesc(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1016: return try self.execute_structNewDefaultDesc(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1017: return try self.execute_refGetDesc(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1018: return try self.execute_refCastDescEq(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1019: return try self.execute_checkDescriptor(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1020: return self.execute_brIfCastDescEq(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1021: return self.execute_brIfNotCastDescEq(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1022: return self.execute_selectMemory(sp: &sp, pc: &pc, md: &md, ms: &ms)
+        case 1023: return self.execute_selectSharedMemory(sp: &sp, pc: &pc, md: &md, ms: &ms)
         default: preconditionFailure("Unknown instruction!?")
 
         }
@@ -9723,6 +9730,60 @@ extension Execution {
         let immediate = Instruction.BrIfNotCastOperand.load(from: &pc.pointee)
         let next: CodeSlot
         (pc.pointee, next) = self.brIfNotCast(sp: sp.pointee, pc: pc.pointee, immediate: immediate)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_structNewDesc") @inline(__always)
+    mutating func execute_structNewDesc(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) throws -> CodeSlot {
+        let immediate = Instruction.StructNewDescOperand.load(from: &pc.pointee)
+        try self.structNewDesc(sp: sp.pointee, immediate: immediate)
+        let next = pc.pointee.pointee
+        pc.pointee = pc.pointee.advanced(by: 1)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_structNewDefaultDesc") @inline(__always)
+    mutating func execute_structNewDefaultDesc(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) throws -> CodeSlot {
+        let immediate = Instruction.StructNewDefaultDescOperand.load(from: &pc.pointee)
+        try self.structNewDefaultDesc(sp: sp.pointee, immediate: immediate)
+        let next = pc.pointee.pointee
+        pc.pointee = pc.pointee.advanced(by: 1)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_refGetDesc") @inline(__always)
+    mutating func execute_refGetDesc(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) throws -> CodeSlot {
+        let immediate = Instruction.RefGetDescOperand.load(from: &pc.pointee)
+        try self.refGetDesc(sp: sp.pointee, immediate: immediate)
+        let next = pc.pointee.pointee
+        pc.pointee = pc.pointee.advanced(by: 1)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_refCastDescEq") @inline(__always)
+    mutating func execute_refCastDescEq(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) throws -> CodeSlot {
+        let immediate = Instruction.RefCastDescEqOperand.load(from: &pc.pointee)
+        try self.refCastDescEq(sp: sp.pointee, immediate: immediate)
+        let next = pc.pointee.pointee
+        pc.pointee = pc.pointee.advanced(by: 1)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_checkDescriptor") @inline(__always)
+    mutating func execute_checkDescriptor(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) throws -> CodeSlot {
+        let immediate = Instruction.CheckDescriptorOperand.load(from: &pc.pointee)
+        try self.checkDescriptor(sp: sp.pointee, immediate: immediate)
+        let next = pc.pointee.pointee
+        pc.pointee = pc.pointee.advanced(by: 1)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_brIfCastDescEq") @inline(__always)
+    mutating func execute_brIfCastDescEq(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) -> CodeSlot {
+        let immediate = Instruction.BrIfCastDescEqOperand.load(from: &pc.pointee)
+        let next: CodeSlot
+        (pc.pointee, next) = self.brIfCastDescEq(sp: sp.pointee, pc: pc.pointee, immediate: immediate)
+        return next
+    }
+    @_silgen_name("wasmkit_execute_brIfNotCastDescEq") @inline(__always)
+    mutating func execute_brIfNotCastDescEq(sp: UnsafeMutablePointer<Sp>, pc: UnsafeMutablePointer<Pc>, md: UnsafeMutablePointer<Md>, ms: UnsafeMutablePointer<Ms>) -> CodeSlot {
+        let immediate = Instruction.BrIfNotCastDescEqOperand.load(from: &pc.pointee)
+        let next: CodeSlot
+        (pc.pointee, next) = self.brIfNotCastDescEq(sp: sp.pointee, pc: pc.pointee, immediate: immediate)
         return next
     }
     @_silgen_name("wasmkit_execute_selectMemory") @inline(__always)

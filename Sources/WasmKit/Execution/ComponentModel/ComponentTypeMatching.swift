@@ -479,7 +479,7 @@
             _ descriptor: ImportDescriptor, functionType: (TypeIndex) -> FunctionType?
         ) -> ExternType {
             switch descriptor {
-            case .function(let index): return .function(functionType(index))
+            case .function(let index), .exactFunction(let index): return .function(functionType(index))
             case .table(let type): return .table(type)
             case .memory(let type): return .memory(type)
             case .global(let type): return .global(type)

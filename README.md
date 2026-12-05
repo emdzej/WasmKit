@@ -129,7 +129,8 @@ Proposals are grouped by their [phase](https://github.com/WebAssembly/meetings/b
 |----------|--------|-----------------|
 | [Compact Import Section](https://github.com/WebAssembly/compact-import-section) | ✅ Implemented | Unreleased |
 | [Extended Name Section](https://github.com/WebAssembly/extended-name-section) | 🚧 Text format `@name` annotations | Unreleased |
-| [Custom Page Sizes](https://github.com/WebAssembly/custom-page-sizes) | ✅ Implemented (not for shared memories) | Unreleased |
+| [Custom Page Sizes](https://github.com/WebAssembly/custom-page-sizes) | ✅ Implemented | Unreleased |
+| [Custom Descriptors](https://github.com/WebAssembly/custom-descriptors) | ✅ Implemented | Unreleased |
 | [Wide Arithmetic](https://github.com/WebAssembly/wide-arithmetic) | ✅ Implemented | Unreleased |
 
 #### Phase 1 - Feature Proposal (CG)

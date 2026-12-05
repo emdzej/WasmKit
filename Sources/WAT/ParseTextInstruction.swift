@@ -961,6 +961,21 @@ func parseTextInstruction<V: InstructionVisitor>(
     case "br_on_cast_fail":
         let (relativeDepth, castFrom, castTo) = try expressionParser.visitBrOnCastFail(wat: &wat)
         return { visitor throws(V.VisitorError) in return try visitor.visitBrOnCastFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo) }
+    case "struct.new_desc":
+        let (typeIndex) = try expressionParser.visitStructNewDesc(wat: &wat)
+        return { visitor throws(V.VisitorError) in return try visitor.visitStructNewDesc(typeIndex: typeIndex) }
+    case "struct.new_default_desc":
+        let (typeIndex) = try expressionParser.visitStructNewDefaultDesc(wat: &wat)
+        return { visitor throws(V.VisitorError) in return try visitor.visitStructNewDefaultDesc(typeIndex: typeIndex) }
+    case "ref.get_desc":
+        let (typeIndex) = try expressionParser.visitRefGetDesc(wat: &wat)
+        return { visitor throws(V.VisitorError) in return try visitor.visitRefGetDesc(typeIndex: typeIndex) }
+    case "br_on_cast_desc_eq":
+        let (relativeDepth, castFrom, castTo) = try expressionParser.visitBrOnCastDescEq(wat: &wat)
+        return { visitor throws(V.VisitorError) in return try visitor.visitBrOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo) }
+    case "br_on_cast_desc_eq_fail":
+        let (relativeDepth, castFrom, castTo) = try expressionParser.visitBrOnCastDescEqFail(wat: &wat)
+        return { visitor throws(V.VisitorError) in return try visitor.visitBrOnCastDescEqFail(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo) }
     default: return nil
     }
 }

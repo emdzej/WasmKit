@@ -504,6 +504,11 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
             return { visitor in
                 try visitor.visitRefCast(type.isNullable ? .refCastNull : .refCast, type: type.heapType)
             }
+        case "ref.cast_desc_eq":
+            let type = try withWatParser({ parser throws(WatParserError) in try parser.refType() }).resolve(wat.types)
+            return { visitor in
+                try visitor.visitRefCastDescEq(type.isNullable ? .refCastDescEqNull : .refCastDescEq, type: type.heapType)
+            }
         case "else":
             // This path should not be reached when parsing folded "if" instruction.
             // It should be separately handled in foldedInstruction().
@@ -664,6 +669,11 @@ struct ExpressionParser<Visitor: InstructionVisitor> where Visitor.VisitorError 
         } else if let id = try parser.takeIndexOrId() {
             let (_, index) = try wat.types.resolve(use: id)
             return .concrete(typeIndex: UInt32(index))
+        } else if try parser.takeParenBlockStart("exact") {
+            // The custom descriptors proposal's exact heap type.
+            let (_, index) = try wat.types.resolve(use: try parser.expectIndexOrId())
+            try parser.expect(.rightParen)
+            return .exact(typeIndex: UInt32(index))
         }
         throw WatParserError("expected heap type", location: parser.lexer.location())
     }
@@ -823,6 +833,21 @@ extension ExpressionParser {
     }
     mutating func visitStructNew(wat: inout Wat) throws(WatParserError) -> UInt32 {
         return try typeIndex(wat: &wat)
+    }
+    mutating func visitStructNewDesc(wat: inout Wat) throws(WatParserError) -> UInt32 {
+        return try typeIndex(wat: &wat)
+    }
+    mutating func visitStructNewDefaultDesc(wat: inout Wat) throws(WatParserError) -> UInt32 {
+        return try typeIndex(wat: &wat)
+    }
+    mutating func visitRefGetDesc(wat: inout Wat) throws(WatParserError) -> UInt32 {
+        return try typeIndex(wat: &wat)
+    }
+    mutating func visitBrOnCastDescEq(wat: inout Wat) throws(WatParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
+        return try visitBrOnCast(wat: &wat)
+    }
+    mutating func visitBrOnCastDescEqFail(wat: inout Wat) throws(WatParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
+        return try visitBrOnCast(wat: &wat)
     }
     mutating func visitStructNewDefault(wat: inout Wat) throws(WatParserError) -> UInt32 {
         return try typeIndex(wat: &wat)

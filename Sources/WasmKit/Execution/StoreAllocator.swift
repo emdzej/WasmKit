@@ -288,6 +288,8 @@ extension StoreAllocator {
         var importedGlobals: [InternalGlobal] = []
         var importedGlobalTypes: [GlobalType] = []
         var importedTags: [InternalTag] = []
+        // The imported functions a reference to does not have their exact type.
+        var inexactFunctionImports: Set<FunctionIndex> = []
 
         // External values imported in this module should be included in corresponding index spaces before definitions
         // local to to the module are added.
@@ -300,13 +302,20 @@ extension StoreAllocator {
             }
 
             switch (importEntry.descriptor, external) {
-            case (.function(let typeIndex), .function(let externalFunc)):
+            case (.function(let typeIndex), .function(let externalFunc)),
+                (.exactFunction(let typeIndex), .function(let externalFunc)):
                 let type = externalFunc.type
                 guard typeIndex < module.types.count else {
                     throw WasmKitError(message: .indexOutOfBounds("type", typeIndex, max: module.types.count))
                 }
                 let expected = try canonicalizer.canonicalID(of: typeIndex)
-                guard typeRegistry.isSubtype(type.id, of: expected.id) else {
+                // An exact import, from the custom descriptors proposal, takes that type only.
+                let isExact: Bool
+                if case .exactFunction = importEntry.descriptor { isExact = true } else { isExact = false }
+                if !isExact {
+                    inexactFunctionImports.insert(FunctionIndex(importedFunctions.count))
+                }
+                guard isExact ? type.id == expected.id : typeRegistry.isSubtype(type.id, of: expected.id) else {
                     throw WasmKitError(
                         message: .incompatibleFunctionType(importEntry, actual: engine.resolveType(type), expected: engine.resolveType(expected))
                     )
@@ -447,7 +456,8 @@ extension StoreAllocator {
             }
         )
         var constTypeContext = ConstExpressionTypeContext(
-            canonicalizer: canonicalizer, typeRegistry: typeRegistry, functions: functions, globalTypes: importedGlobalTypes
+            canonicalizer: canonicalizer, typeRegistry: typeRegistry, functions: functions, globalTypes: importedGlobalTypes,
+            hasExactTypes: module.features.contains(.customDescriptors), inexactFunctionImports: inexactFunctionImports
         )
 
         // Step 3.
@@ -587,6 +597,7 @@ extension StoreAllocator {
             dataSegments: dataSegments,
             exports: exports,
             functionRefs: functionRefs,
+            inexactFunctionImports: inexactFunctionImports,
             features: module.features,
             dataCount: module.dataCount,
             isDebuggable: isDebuggable,

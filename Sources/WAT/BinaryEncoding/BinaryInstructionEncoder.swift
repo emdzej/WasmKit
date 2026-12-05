@@ -1062,4 +1062,34 @@ extension BinaryInstructionEncoder {
         try encodeInstruction([0xFB, 0x19])
         try encodeImmediates(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
     }
+    mutating func visitStructNewDesc(typeIndex: UInt32) throws(VisitorError) {
+        try encodeInstruction([0xFB, 0x20])
+        try encodeImmediates(typeIndex: typeIndex)
+    }
+    mutating func visitStructNewDefaultDesc(typeIndex: UInt32) throws(VisitorError) {
+        try encodeInstruction([0xFB, 0x21])
+        try encodeImmediates(typeIndex: typeIndex)
+    }
+    mutating func visitRefGetDesc(typeIndex: UInt32) throws(VisitorError) {
+        try encodeInstruction([0xFB, 0x22])
+        try encodeImmediates(typeIndex: typeIndex)
+    }
+    mutating func visitRefCastDescEq(_ refCastDescEq: Instruction.RefCastDescEq, type: HeapType) throws(VisitorError) {
+        let opcode: [UInt8]
+        switch refCastDescEq {
+        case .refCastDescEq: opcode = [0xFB, 0x23]
+        case .refCastDescEqNull: opcode = [0xFB, 0x24]
+        }
+
+        try encodeInstruction(opcode)
+        try encodeImmediates(type: type)
+    }
+    mutating func visitBrOnCastDescEq(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {
+        try encodeInstruction([0xFB, 0x25])
+        try encodeImmediates(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
+    }
+    mutating func visitBrOnCastDescEqFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(VisitorError) {
+        try encodeInstruction([0xFB, 0x26])
+        try encodeImmediates(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo)
+    }
 }

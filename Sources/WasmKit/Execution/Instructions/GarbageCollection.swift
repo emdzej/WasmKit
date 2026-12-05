@@ -279,4 +279,72 @@ extension Execution {
         }
         return pc.advanced(by: Int(immediate.offset)).next()
     }
+
+    // MARK: - Custom descriptors
+
+    /// The value of a non-null descriptor reference.
+    private func descriptor(_ value: UntypedValue) throws -> UInt64 {
+        guard !value.isNullRef else { throw Trap(.message(.nullDescriptorReference)) }
+        return value.storage
+    }
+
+    mutating func structNewDesc(sp: Sp, immediate: Instruction.StructNewDescOperand) throws {
+        let type = GCTypeInfo.fromRaw(immediate.rawType)
+        let object = try store.value.gcHeap.allocate(type, descriptor: try descriptor(sp[immediate.descriptor]))
+        let storage = object.storage
+        var slot = immediate.fields
+        for field in type.fields {
+            if field.kind == .v128 {
+                field.kind.store(sp[slot].storage, sp[slot.nextSlot].storage, to: storage + field.offset)
+                slot = slot.nextSlot.nextSlot
+            } else {
+                field.kind.store(sp[slot].storage, 0, to: storage + field.offset)
+                slot = slot.nextSlot
+            }
+        }
+        sp[immediate.result] = UntypedValue(storage: object.bits)
+    }
+    mutating func structNewDefaultDesc(sp: Sp, immediate: Instruction.StructNewDefaultDescOperand) throws {
+        let type = GCTypeInfo.fromRaw(immediate.rawType)
+        let object = try store.value.gcHeap.allocate(type, descriptor: try descriptor(sp[immediate.descriptor]))
+        sp[immediate.result] = UntypedValue(storage: object.bits)
+    }
+    mutating func refGetDesc(sp: Sp, immediate: Instruction.RefGetDescOperand) throws {
+        let reference = sp[immediate.object]
+        guard !reference.isNullRef else { throw Trap(.nullReference) }
+        sp[immediate.result] = UntypedValue(storage: GCObject.from(bits: reference.storage).descriptorBits)
+    }
+
+    /// Whether `value` is a struct whose descriptor is `descriptor`, or a null that matches.
+    private static func hasDescriptor(_ value: UntypedValue, _ descriptor: UInt64, nullMatches: Bool) -> Bool {
+        guard !value.isNullRef else { return nullMatches }
+        let bits = value.storage
+        guard GCBits.isAnyOrExtern(bits), GCBits.isObject(bits) else { return false }
+        let object = GCObject.from(bits: bits)
+        return object.type.hasDescriptor && object.descriptorBits == descriptor
+    }
+
+    mutating func refCastDescEq(sp: Sp, immediate: Instruction.RefCastDescEqOperand) throws {
+        let descriptor = try descriptor(sp[immediate.descriptor])
+        let value = sp[immediate.value]
+        guard Self.hasDescriptor(value, descriptor, nullMatches: immediate.isNullable != 0) else {
+            throw Trap(.message(.descriptorCastFailure))
+        }
+        sp[immediate.result] = value
+    }
+    mutating func checkDescriptor(sp: Sp, immediate: Instruction.CheckDescriptorOperand) throws {
+        _ = try descriptor(sp[immediate.descriptor])
+    }
+    mutating func brIfCastDescEq(sp: Sp, pc: Pc, immediate: Instruction.BrIfCastDescEqOperand) -> (Pc, CodeSlot) {
+        guard Self.hasDescriptor(sp[immediate.value], sp[immediate.descriptor].storage, nullMatches: immediate.isNullable != 0) else {
+            return pc.next()
+        }
+        return pc.advanced(by: Int(immediate.offset)).next()
+    }
+    mutating func brIfNotCastDescEq(sp: Sp, pc: Pc, immediate: Instruction.BrIfNotCastDescEqOperand) -> (Pc, CodeSlot) {
+        guard !Self.hasDescriptor(sp[immediate.value], sp[immediate.descriptor].storage, nullMatches: immediate.isNullable != 0) else {
+            return pc.next()
+        }
+        return pc.advanced(by: Int(immediate.offset)).next()
+    }
 }

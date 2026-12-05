@@ -443,6 +443,9 @@ public struct Import: Equatable, Sendable {
 public enum ImportDescriptor: Equatable, Sendable {
     /// Function import
     case function(TypeIndex)
+    /// A function import of exactly the type, not a subtype, from the custom descriptors
+    /// proposal: a reference to it is `(ref (exact $t))`.
+    case exactFunction(TypeIndex)
     /// Table import
     case table(TableType)
     /// Memory import

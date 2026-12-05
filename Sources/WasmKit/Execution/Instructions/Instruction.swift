@@ -2964,6 +2964,20 @@ enum Instruction {
     case brIfCast(Instruction.BrIfCastOperand)
     /// Conditional pc-relative branch if the reference in `value` is not of the target type
     case brIfNotCast(Instruction.BrIfNotCastOperand)
+    /// WebAssembly Core Instruction `struct.new_desc`; the fields are in consecutive slots from `fields`
+    case structNewDesc(Instruction.StructNewDescOperand)
+    /// WebAssembly Core Instruction `struct.new_default_desc`
+    case structNewDefaultDesc(Instruction.StructNewDefaultDescOperand)
+    /// WebAssembly Core Instruction `ref.get_desc`
+    case refGetDesc(Instruction.RefGetDescOperand)
+    /// WebAssembly Core Instruction `ref.cast_desc_eq`; null matches if `isNullable` is 1
+    case refCastDescEq(Instruction.RefCastDescEqOperand)
+    /// Traps if the descriptor reference in `descriptor` is null, before `br_on_cast_desc_eq`
+    case checkDescriptor(Instruction.CheckDescriptorOperand)
+    /// Conditional pc-relative branch if the reference in `value` has the descriptor in `descriptor`, or is null and `isNullable` is 1
+    case brIfCastDescEq(Instruction.BrIfCastDescEqOperand)
+    /// Conditional pc-relative branch if the reference in `value` does not have the descriptor in `descriptor`, or is null and `isNullable` is 0
+    case brIfNotCastDescEq(Instruction.BrIfNotCastDescEqOperand)
     /// Point the current memory registers at the given memory of the current instance.
     /// 
     /// Emitted around an instruction that accesses a memory other than 0 (multi-memory);
@@ -4745,6 +4759,106 @@ extension Instruction {
         }
     }
 
+    struct StructNewDescOperand: InstructionImmediate {
+        var result: VReg
+        var fields: VReg
+        var descriptor: VReg
+        var rawType: UInt64
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (result, fields, descriptor, _, _) = pc.read((VReg, VReg, VReg, UInt8, UInt8).self)
+            let (rawType) = pc.read((UInt64).self)
+            return Self(result: result, fields: fields, descriptor: descriptor, rawType: rawType)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.result, $0.fields, $0.descriptor, 0, 0) as (VReg, VReg, VReg, UInt8, UInt8), to: CodeSlot.self) }
+            emitSlot { $0.rawType }
+        }
+    }
+
+    struct StructNewDefaultDescOperand: InstructionImmediate {
+        var result: VReg
+        var descriptor: VReg
+        var rawType: UInt64
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (result, descriptor, _, _, _, _) = pc.read((VReg, VReg, UInt8, UInt8, UInt8, UInt8).self)
+            let (rawType) = pc.read((UInt64).self)
+            return Self(result: result, descriptor: descriptor, rawType: rawType)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.result, $0.descriptor, 0, 0, 0, 0) as (VReg, VReg, UInt8, UInt8, UInt8, UInt8), to: CodeSlot.self) }
+            emitSlot { $0.rawType }
+        }
+    }
+
+    struct RefGetDescOperand: InstructionImmediate {
+        var object: LVReg
+        var result: LVReg
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (object, result) = pc.read((LVReg, LVReg).self)
+            return Self(object: object, result: result)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.object, $0.result) as (LVReg, LVReg), to: CodeSlot.self) }
+        }
+    }
+
+    struct RefCastDescEqOperand: InstructionImmediate {
+        var value: VReg
+        var descriptor: VReg
+        var result: VReg
+        var isNullable: UInt8
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (value, descriptor, result, isNullable, _) = pc.read((VReg, VReg, VReg, UInt8, UInt8).self)
+            return Self(value: value, descriptor: descriptor, result: result, isNullable: isNullable)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.value, $0.descriptor, $0.result, $0.isNullable, 0) as (VReg, VReg, VReg, UInt8, UInt8), to: CodeSlot.self) }
+        }
+    }
+
+    struct CheckDescriptorOperand: InstructionImmediate {
+        var descriptor: LVReg
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (descriptor, _, _, _, _) = pc.read((LVReg, UInt8, UInt8, UInt8, UInt8).self)
+            return Self(descriptor: descriptor)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.descriptor, 0, 0, 0, 0) as (LVReg, UInt8, UInt8, UInt8, UInt8), to: CodeSlot.self) }
+        }
+    }
+
+    struct BrIfCastDescEqOperand: InstructionImmediate {
+        var value: VReg
+        var descriptor: VReg
+        var offset: Int32
+        var isNullable: UInt8
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (value, descriptor, offset) = pc.read((VReg, VReg, Int32).self)
+            let (isNullable, _, _, _, _, _, _, _) = pc.read((UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8).self)
+            return Self(value: value, descriptor: descriptor, offset: offset, isNullable: isNullable)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.value, $0.descriptor, $0.offset) as (VReg, VReg, Int32), to: CodeSlot.self) }
+            emitSlot { unsafeBitCast(($0.isNullable, 0, 0, 0, 0, 0, 0, 0) as (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8), to: CodeSlot.self) }
+        }
+    }
+
+    struct BrIfNotCastDescEqOperand: InstructionImmediate {
+        var value: VReg
+        var descriptor: VReg
+        var offset: Int32
+        var isNullable: UInt8
+        @inline(__always) static func load(from pc: inout Pc) -> Self {
+            let (value, descriptor, offset) = pc.read((VReg, VReg, Int32).self)
+            let (isNullable, _, _, _, _, _, _, _) = pc.read((UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8).self)
+            return Self(value: value, descriptor: descriptor, offset: offset, isNullable: isNullable)
+        }
+        @inline(__always) static func emit(to emitSlot: ((Self) -> CodeSlot) -> Void) {
+            emitSlot { unsafeBitCast(($0.value, $0.descriptor, $0.offset) as (VReg, VReg, Int32), to: CodeSlot.self) }
+            emitSlot { unsafeBitCast(($0.isNullable, 0, 0, 0, 0, 0, 0, 0) as (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8), to: CodeSlot.self) }
+        }
+    }
+
     struct SelectMemoryOperand: InstructionImmediate {
         var memory: UInt32
         @inline(__always) static func load(from pc: inout Pc) -> Self {
@@ -5786,6 +5900,13 @@ extension Instruction {
         case .refCast(let immediate): return immediate
         case .brIfCast(let immediate): return immediate
         case .brIfNotCast(let immediate): return immediate
+        case .structNewDesc(let immediate): return immediate
+        case .structNewDefaultDesc(let immediate): return immediate
+        case .refGetDesc(let immediate): return immediate
+        case .refCastDescEq(let immediate): return immediate
+        case .checkDescriptor(let immediate): return immediate
+        case .brIfCastDescEq(let immediate): return immediate
+        case .brIfNotCastDescEq(let immediate): return immediate
         case .selectMemory(let immediate): return immediate
         case .selectSharedMemory(let immediate): return immediate
         default: return nil
@@ -6800,6 +6921,13 @@ extension Instruction {
         case .refCast(let immediate): immediate.emit(to: emit)
         case .brIfCast(let immediate): immediate.emit(to: emit)
         case .brIfNotCast(let immediate): immediate.emit(to: emit)
+        case .structNewDesc(let immediate): immediate.emit(to: emit)
+        case .structNewDefaultDesc(let immediate): immediate.emit(to: emit)
+        case .refGetDesc(let immediate): immediate.emit(to: emit)
+        case .refCastDescEq(let immediate): immediate.emit(to: emit)
+        case .checkDescriptor(let immediate): immediate.emit(to: emit)
+        case .brIfCastDescEq(let immediate): immediate.emit(to: emit)
+        case .brIfNotCastDescEq(let immediate): immediate.emit(to: emit)
         case .selectMemory(let immediate): immediate.emit(to: emit)
         case .selectSharedMemory(let immediate): immediate.emit(to: emit)
         default: return
@@ -7827,14 +7955,21 @@ extension Instruction {
         case .refCast: return 1012
         case .brIfCast: return 1013
         case .brIfNotCast: return 1014
-        case .selectMemory: return 1015
-        default: return 1016  // .selectSharedMemory
+        case .structNewDesc: return 1015
+        case .structNewDefaultDesc: return 1016
+        case .refGetDesc: return 1017
+        case .refCastDescEq: return 1018
+        case .checkDescriptor: return 1019
+        case .brIfCastDescEq: return 1020
+        case .brIfNotCastDescEq: return 1021
+        case .selectMemory: return 1022
+        default: return 1023  // .selectSharedMemory
         }
     }
 }
 extension Instruction {
     /// The number of opcodes, trap pseudo-instructions included.
-    static let opcodeCount = 1017
+    static let opcodeCount = 1024
 
     /// Whether only the direct-threaded dispatcher implements this instruction;
     /// `Execution.doExecute` has no case for it.
@@ -8872,8 +9007,15 @@ extension Instruction {
         case 1012: return .refCast(Instruction.RefCastOperand.load(from: &pc))
         case 1013: return .brIfCast(Instruction.BrIfCastOperand.load(from: &pc))
         case 1014: return .brIfNotCast(Instruction.BrIfNotCastOperand.load(from: &pc))
-        case 1015: return .selectMemory(Instruction.SelectMemoryOperand.load(from: &pc))
-        case 1016: return .selectSharedMemory(Instruction.SelectSharedMemoryOperand.load(from: &pc))
+        case 1015: return .structNewDesc(Instruction.StructNewDescOperand.load(from: &pc))
+        case 1016: return .structNewDefaultDesc(Instruction.StructNewDefaultDescOperand.load(from: &pc))
+        case 1017: return .refGetDesc(Instruction.RefGetDescOperand.load(from: &pc))
+        case 1018: return .refCastDescEq(Instruction.RefCastDescEqOperand.load(from: &pc))
+        case 1019: return .checkDescriptor(Instruction.CheckDescriptorOperand.load(from: &pc))
+        case 1020: return .brIfCastDescEq(Instruction.BrIfCastDescEqOperand.load(from: &pc))
+        case 1021: return .brIfNotCastDescEq(Instruction.BrIfNotCastDescEqOperand.load(from: &pc))
+        case 1022: return .selectMemory(Instruction.SelectMemoryOperand.load(from: &pc))
+        case 1023: return .selectSharedMemory(Instruction.SelectSharedMemoryOperand.load(from: &pc))
         default: fatalError("Unknown instruction opcode: \(opcode)")
         }
     }
@@ -9903,8 +10045,15 @@ extension Instruction {
         case 1012: return "refCast"
         case 1013: return "brIfCast"
         case 1014: return "brIfNotCast"
-        case 1015: return "selectMemory"
-        case 1016: return "selectSharedMemory"
+        case 1015: return "structNewDesc"
+        case 1016: return "structNewDefaultDesc"
+        case 1017: return "refGetDesc"
+        case 1018: return "refCastDescEq"
+        case 1019: return "checkDescriptor"
+        case 1020: return "brIfCastDescEq"
+        case 1021: return "brIfNotCastDescEq"
+        case 1022: return "selectMemory"
+        case 1023: return "selectSharedMemory"
         default: fatalError("Unknown instruction index: \(opcode)")
         }
     }

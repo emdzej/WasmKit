@@ -568,5 +568,12 @@
   ["gc"                  , {"enumCase": "refCast"}              , ["0xFB", "0x16"]        , [["type", "HeapType"]]                             , "refCast"    ],
   ["gc"                  , {"enumCase": "refCastNull"}          , ["0xFB", "0x17"]        , [["type", "HeapType"]]                             , "refCast"    ],
   ["gc"                  , "br_on_cast"                         , ["0xFB", "0x18"]        , [["relativeDepth", "UInt32"], ["castFrom", "ReferenceType"], ["castTo", "ReferenceType"]] , null ],
-  ["gc"                  , "br_on_cast_fail"                    , ["0xFB", "0x19"]        , [["relativeDepth", "UInt32"], ["castFrom", "ReferenceType"], ["castTo", "ReferenceType"]] , null ]
+  ["gc"                  , "br_on_cast_fail"                    , ["0xFB", "0x19"]        , [["relativeDepth", "UInt32"], ["castFrom", "ReferenceType"], ["castTo", "ReferenceType"]] , null ],
+  ["customDescriptors"   , "struct.new_desc"                    , ["0xFB", "0x20"]        , [["typeIndex", "UInt32"]]                          , null         ],
+  ["customDescriptors"   , "struct.new_default_desc"            , ["0xFB", "0x21"]        , [["typeIndex", "UInt32"]]                          , null         ],
+  ["customDescriptors"   , "ref.get_desc"                       , ["0xFB", "0x22"]        , [["typeIndex", "UInt32"]]                          , null         ],
+  ["customDescriptors"   , {"enumCase": "refCastDescEq"}        , ["0xFB", "0x23"]        , [["type", "HeapType"]]                             , "refCastDescEq" ],
+  ["customDescriptors"   , {"enumCase": "refCastDescEqNull"}    , ["0xFB", "0x24"]        , [["type", "HeapType"]]                             , "refCastDescEq" ],
+  ["customDescriptors"   , "br_on_cast_desc_eq"                 , ["0xFB", "0x25"]        , [["relativeDepth", "UInt32"], ["castFrom", "ReferenceType"], ["castTo", "ReferenceType"]] , null ],
+  ["customDescriptors"   , "br_on_cast_desc_eq_fail"            , ["0xFB", "0x26"]        , [["relativeDepth", "UInt32"], ["castFrom", "ReferenceType"], ["castTo", "ReferenceType"]] , null ]
 ]

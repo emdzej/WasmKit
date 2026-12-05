@@ -6,6 +6,8 @@ struct ModuleImports: Sendable {
     let numberOfMemories: Int
     let numberOfTables: Int
     let numberOfTags: Int
+    /// The indices of the functions imported with an exact type, which a reference to has.
+    let exactFunctions: Set<Int>
 
     static func build(
         from imports: [Import],
@@ -20,9 +22,14 @@ struct ModuleImports: Sendable {
         var numberOfMemories: Int = 0
         var numberOfTables: Int = 0
         var numberOfTags: Int = 0
+        var exactFunctions: Set<Int> = []
         for item in imports {
             switch item.descriptor {
             case .function(let typeIndex):
+                numberOfFunctions += 1
+                functionTypeIndices.append(typeIndex)
+            case .exactFunction(let typeIndex):
+                exactFunctions.insert(numberOfFunctions)
                 numberOfFunctions += 1
                 functionTypeIndices.append(typeIndex)
             case .table(let tableType):
@@ -44,7 +51,8 @@ struct ModuleImports: Sendable {
             numberOfGlobals: numberOfGlobals,
             numberOfMemories: numberOfMemories,
             numberOfTables: numberOfTables,
-            numberOfTags: numberOfTags
+            numberOfTags: numberOfTags,
+            exactFunctions: exactFunctions
         )
     }
 }

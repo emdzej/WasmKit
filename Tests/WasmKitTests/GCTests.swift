@@ -165,6 +165,43 @@ struct GCTests {
         }
     }
 
+    /// A descriptor, from the custom descriptors proposal, that only the header of the struct
+    /// it describes refers to survives a collection.
+    @Test
+    func descriptorsAreTraced() throws {
+        let features = Self.features.union(.customDescriptors)
+        let wat = """
+            (module
+              (rec
+                (type $box (descriptor $meta) (struct (field i32)))
+                (type $meta (describes $box) (struct (field i32))))
+              (type $other (struct (field i32)))
+              (type $list (array (mut (ref null $box))))
+              (global $boxes (mut (ref null $list)) (ref.null $list))
+              (func (export "build") (param $n i32)
+                (global.set $boxes (array.new_default $list (local.get $n)))
+                (loop $l
+                  (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+                  (array.set $list (global.get $boxes) (local.get $n)
+                    (struct.new_desc $box (local.get $n) (struct.new $meta (i32.add (local.get $n) (i32.const 1000)))))
+                  (br_if $l (local.get $n))))
+              (func (export "churn") (param $n i32)
+                (loop $l
+                  (drop (struct.new $other (local.get $n)))
+                  (br_if $l (local.tee $n (i32.sub (local.get $n) (i32.const 1))))))
+              (func (export "meta") (param $i i32) (result i32)
+                (struct.get $meta 0 (ref.get_desc $box (array.get $list (global.get $boxes) (local.get $i))))))
+            """
+        let module = try parseWasm(bytes: wat2wasm(wat, features: features), features: features)
+        let store = Store(engine: Engine(configuration: EngineConfiguration(features: features)))
+        let instance = try module.instantiate(store: store)
+        try instance.exports[function: "build"]!([.i32(100)])
+        try instance.exports[function: "churn"]!([.i32(200_000)])
+        // The list, its boxes and their descriptors, and what garbage is left.
+        #expect(store.gcHeap.objectCount >= 201)
+        #expect(try instance.exports[function: "meta"]!([.i32(42)]) == [.i32(1042)])
+    }
+
     /// Records what the heap asks for, and denies more than `budget` bytes.
     final class GCLimiter: ResourceLimiter, @unchecked Sendable {
         let budget: Int

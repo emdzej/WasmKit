@@ -2000,6 +2000,45 @@ extension VMGen {
                 $0.field(name: "rawTarget", type: .UInt64)
             },
         ]
+        // Custom descriptors
+        instructions += [
+            Instruction(name: "structNewDesc", documentation: "WebAssembly Core Instruction `struct.new_desc`; the fields are in consecutive slots from `fields`", mayThrow: true) {
+                $0.field(name: "result", type: .VReg)
+                $0.field(name: "fields", type: .VReg)
+                $0.field(name: "descriptor", type: .VReg)
+                $0.field(name: "rawType", type: .UInt64)
+            },
+            Instruction(name: "structNewDefaultDesc", documentation: "WebAssembly Core Instruction `struct.new_default_desc`", mayThrow: true) {
+                $0.field(name: "result", type: .VReg)
+                $0.field(name: "descriptor", type: .VReg)
+                $0.field(name: "rawType", type: .UInt64)
+            },
+            Instruction(name: "refGetDesc", documentation: "WebAssembly Core Instruction `ref.get_desc`", mayThrow: true) {
+                $0.field(name: "object", type: .LVReg)
+                $0.field(name: "result", type: .LVReg)
+            },
+            Instruction(name: "refCastDescEq", documentation: "WebAssembly Core Instruction `ref.cast_desc_eq`; null matches if `isNullable` is 1", mayThrow: true) {
+                $0.field(name: "value", type: .VReg)
+                $0.field(name: "descriptor", type: .VReg)
+                $0.field(name: "result", type: .VReg)
+                $0.field(name: "isNullable", type: .UInt8)
+            },
+            Instruction(name: "checkDescriptor", documentation: "Traps if the descriptor reference in `descriptor` is null, before `br_on_cast_desc_eq`", mayThrow: true) {
+                $0.field(name: "descriptor", type: .LVReg)
+            },
+            Instruction(name: "brIfCastDescEq", documentation: "Conditional pc-relative branch if the reference in `value` has the descriptor in `descriptor`, or is null and `isNullable` is 1", isControl: true) {
+                $0.field(name: "value", type: .VReg)
+                $0.field(name: "descriptor", type: .VReg)
+                $0.field(name: "offset", type: .Int32)
+                $0.field(name: "isNullable", type: .UInt8)
+            },
+            Instruction(name: "brIfNotCastDescEq", documentation: "Conditional pc-relative branch if the reference in `value` does not have the descriptor in `descriptor`, or is null and `isNullable` is 0", isControl: true) {
+                $0.field(name: "value", type: .VReg)
+                $0.field(name: "descriptor", type: .VReg)
+                $0.field(name: "offset", type: .Int32)
+                $0.field(name: "isNullable", type: .UInt8)
+            },
+        ]
         // Multi-memory
         instructions += [
             Instruction(

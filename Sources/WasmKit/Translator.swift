@@ -80,7 +80,7 @@ extension InternalInstance {
         return type
     }
     func resolveBlockType(_ blockType: BlockType) throws(WasmKitError) -> FunctionType {
-        if case .type(.ref(let referenceType)) = blockType, case .concrete = referenceType.heapType {
+        if case .type(.ref(let referenceType)) = blockType, referenceType.heapType.typeIndex != nil {
             return FunctionType(parameters: [], results: [.ref(try typeCanonicalizer.canonicalize(referenceType))])
         }
         let type: FunctionType
@@ -5230,7 +5230,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         var type = type
         switch type {
         case .abstract(let abstract): abstractType = abstract
-        case .concrete:
+        case .concrete, .exact:
             type = try module.typeCanonicalizer.canonicalize(type)
             abstractType = .funcRef
         }
@@ -5245,9 +5245,12 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
     }
     mutating func visitRefFunc(functionIndex: UInt32) throws(WasmKitError) -> Output {
         try validator.validateRefFunc(functionIndex: functionIndex)
-        // A non-null reference of the function's own (canonical) type.
+        // A non-null reference of the function's own (canonical) type, which is exact with the
+        // custom descriptors proposal unless the function is imported with a supertype of its own.
         let function = try module.functions[validating: Int(functionIndex)]
-        let type = ReferenceType(isNullable: false, heapType: .concrete(typeIndex: function.type.id))
+        let id = function.type.id
+        let isExact = module.features.contains(.customDescriptors) && !module.inexactFunctionImports.contains(functionIndex)
+        let type = ReferenceType(isNullable: false, heapType: isExact ? .exact(typeIndex: id) : .concrete(typeIndex: id))
         pushEmit(.ref(type), { .refFunc(Instruction.RefFuncOperand(index: functionIndex, result: LVReg($0))) })
     }
 
@@ -5460,6 +5463,13 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         .ref(ReferenceType(isNullable: isNullable, heapType: .concrete(typeIndex: id)))
     }
 
+    /// The type of an object an instruction allocates: of exactly its type, with the custom
+    /// descriptors proposal.
+    private func allocated(_ id: UInt32) -> ValueType {
+        let isExact = module.features.contains(.customDescriptors)
+        return .ref(ReferenceType(isNullable: false, heapType: isExact ? .exact(typeIndex: id) : .concrete(typeIndex: id)))
+    }
+
     private static func reference(to heapType: AbstractHeapType, isNullable: Bool) -> ValueType {
         .ref(ReferenceType(isNullable: isNullable, heapType: .abstract(heapType)))
     }
@@ -5511,18 +5521,20 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
     mutating func visitStructNew(typeIndex: UInt32) throws(WasmKitError) -> Output {
         try requireGC("struct.new")
         let (id, type, info) = try structType(typeIndex)
+        guard !info.hasDescriptor else { throw WasmKitError("type with descriptor requires descriptor allocation: struct.new") }
         let fields = try popConsecutive(type.fields.map(\.storage.unpacked))
-        let result = valueStack.push(Self.reference(to: id, isNullable: false))
+        let result = valueStack.push(allocated(id))
         guard let fields else { return }
         emit(.structNew(Instruction.StructNewOperand(result: result, fields: fields, rawType: info.rawValue)))
     }
     mutating func visitStructNewDefault(typeIndex: UInt32) throws(WasmKitError) -> Output {
         try requireGC("struct.new_default")
         let (id, type, info) = try structType(typeIndex)
+        guard !info.hasDescriptor else { throw WasmKitError("type with descriptor requires descriptor allocation: struct.new_default") }
         guard type.fields.allSatisfy(\.storage.isDefaultable) else {
             throw WasmKitError("struct.new_default needs every field of type \(typeIndex) to have a default value")
         }
-        pushEmit(Self.reference(to: id, isNullable: false)) { result in
+        pushEmit(allocated(id)) { result in
             .structNewDefault(Instruction.StructNewDefaultOperand(result: LVReg(result), rawType: info.rawValue))
         }
     }
@@ -5567,7 +5579,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
     mutating func visitArrayNew(typeIndex: UInt32) throws(WasmKitError) -> Output {
         try requireGC("array.new")
         let (id, element, info) = try arrayType(typeIndex)
-        try pop2PushEmit((.i32, element.storage.unpacked), Self.reference(to: id, isNullable: false)) { popped, result in
+        try pop2PushEmit((.i32, element.storage.unpacked), allocated(id)) { popped, result in
             .arrayNew(Instruction.ArrayNewOperand(result: result, value: popped.1, length: popped.0, rawType: info.rawValue))
         }
     }
@@ -5577,7 +5589,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         guard element.storage.isDefaultable else {
             throw WasmKitError("array.new_default needs the element of type \(typeIndex) to have a default value")
         }
-        try popPushEmit(.i32, Self.reference(to: id, isNullable: false)) { length, result in
+        try popPushEmit(.i32, allocated(id)) { length, result in
             .arrayNewDefault(Instruction.ArrayNewDefaultOperand(result: result, length: length, rawType: info.rawValue))
         }
     }
@@ -5589,7 +5601,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
             throw WasmKitError("array.new_fixed of \(size) values exceeds the limit of 10000")
         }
         let values = try popConsecutive(Array(repeating: element.storage.unpacked, count: Int(size)))
-        let result = valueStack.push(Self.reference(to: id, isNullable: false))
+        let result = valueStack.push(allocated(id))
         guard let values else { return }
         emit(.arrayNewFixed(Instruction.ArrayNewFixedOperand(result: result, values: values, count: size, rawType: info.rawValue)))
     }
@@ -5662,7 +5674,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         let (id, element, info) = try arrayType(typeIndex)
         try Self.checkNumeric(element, "array.new_data")
         try validator.validateDataSegment(dataIndex)
-        try pop2PushEmit((.i32, .i32), Self.reference(to: id, isNullable: false)) { popped, result in
+        try pop2PushEmit((.i32, .i32), allocated(id)) { popped, result in
             .arrayNewData(Instruction.ArrayNewDataOperand(result: result, offset: popped.1, length: popped.0, dataIndex: dataIndex, rawType: info.rawValue))
         }
     }
@@ -5670,7 +5682,7 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         try requireGC("array.new_elem")
         let (id, element, info) = try arrayType(typeIndex)
         try checkElementSegment(elemIndex, matches: element)
-        try pop2PushEmit((.i32, .i32), Self.reference(to: id, isNullable: false)) { popped, result in
+        try pop2PushEmit((.i32, .i32), allocated(id)) { popped, result in
             .arrayNewElem(Instruction.ArrayNewElemOperand(result: result, offset: popped.1, length: popped.0, elemIndex: elemIndex, rawType: info.rawValue))
         }
     }
@@ -5782,10 +5794,12 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         try requireGC(onFailure ? "br_on_cast_fail" : "br_on_cast")
         let castFrom = try canonicalCastType(castFrom)
         let castTo = try canonicalCastType(castTo)
-        guard typeRegistry.isSubtype(castTo, of: castFrom) else {
-            throw WasmKitError("the type cast to, \(castTo), must match the type cast from, \(castFrom)")
-        }
+        try checkBranchingCast(from: castFrom, to: castTo)
         let frame = try controlStack.branchTarget(relativeDepth: relativeDepth)
+        // The label takes the reference, last, which an unreachable stack would not check.
+        guard case .ref = frame.copyTypes.last else {
+            throw WasmKitError("type mismatch: a branching cast's label must take a reference type last")
+        }
         // A reference of `castFrom` that is not of `castTo`.
         let difference = ReferenceType(isNullable: castFrom.isNullable && !castTo.isNullable, heapType: castFrom.heapType)
         let (taken, notTaken) = onFailure ? (difference, castTo) : (castTo, difference)
@@ -5807,11 +5821,175 @@ struct InstructionTranslator: ~Copyable, InstructionVisitor {
         _ = try popAnyOperand()
         repushOperand(source, type: .some(.ref(notTaken)))
     }
+    /// Checks the types of a branching cast: the type cast to must match the type cast from, or,
+    /// with the custom descriptors proposal, be in the same hierarchy.
+    private func checkBranchingCast(from castFrom: ReferenceType, to castTo: ReferenceType) throws(WasmKitError) {
+        if module.features.contains(.customDescriptors) {
+            guard typeRegistry.top(of: castFrom.heapType) == typeRegistry.top(of: castTo.heapType) else {
+                throw WasmKitError("type mismatch: \(castFrom) and \(castTo) have different heap type hierarchies")
+            }
+            return
+        }
+        guard typeRegistry.isSubtype(castTo, of: castFrom) else {
+            throw WasmKitError("the type cast to, \(castTo), must match the type cast from, \(castFrom)")
+        }
+    }
     mutating func visitBrOnCast(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(WasmKitError) -> Output {
         try visitBrOnCast(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo, onFailure: false)
     }
     mutating func visitBrOnCastFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(WasmKitError) -> Output {
         try visitBrOnCast(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo, onFailure: true)
+    }
+
+    // MARK: - Custom descriptors
+
+    private func requireCustomDescriptors(_ instruction: String) throws(WasmKitError) {
+        guard module.features.contains(.customDescriptors) else {
+            throw WasmKitError("\(instruction) requires the custom-descriptors feature")
+        }
+    }
+
+    /// The canonical ID of the descriptor of the canonical type `id`.
+    private func descriptor(of id: UInt32, _ instruction: String) throws(WasmKitError) -> UInt32 {
+        guard let descriptor = typeRegistry.definition(of: id).descriptor else {
+            throw WasmKitError("invalid \(instruction): type \(id) does not have a descriptor")
+        }
+        return descriptor
+    }
+
+    /// The type of the descriptor operand of an instruction casting to `target`, or allocating an
+    /// object of it: of exactly the descriptor's type if `target` is exact.
+    private func descriptorOperand(for target: HeapType, _ instruction: String) throws(WasmKitError) -> ValueType {
+        guard let id = target.typeIndex else {
+            throw WasmKitError("invalid \(instruction): type \(target) does not have a descriptor")
+        }
+        let descriptor = try descriptor(of: id, instruction)
+        let heapType: HeapType
+        if case .exact = target { heapType = .exact(typeIndex: descriptor) } else { heapType = .concrete(typeIndex: descriptor) }
+        return .ref(ReferenceType(isNullable: true, heapType: heapType))
+    }
+
+    private mutating func visitStructNewDesc(typeIndex: UInt32, isDefault: Bool) throws(WasmKitError) {
+        let instruction = isDefault ? "struct.new_default_desc" : "struct.new_desc"
+        try requireCustomDescriptors(instruction)
+        let (id, type, info) = try structType(typeIndex)
+        let descriptorType = try descriptorOperand(for: .exact(typeIndex: id), instruction)
+        if isDefault {
+            guard type.fields.allSatisfy(\.storage.isDefaultable) else {
+                throw WasmKitError("\(instruction) needs every field of type \(typeIndex) to have a default value")
+            }
+        }
+        let descriptor = try popVRegOperand(descriptorType)
+        if isDefault {
+            let result = valueStack.push(allocated(id))
+            guard let descriptor else { return }
+            emit(.structNewDefaultDesc(Instruction.StructNewDefaultDescOperand(result: result, descriptor: descriptor, rawType: info.rawValue)))
+            return
+        }
+        let fields = try popConsecutive(type.fields.map(\.storage.unpacked))
+        let result = valueStack.push(allocated(id))
+        guard let fields, let descriptor else { return }
+        emit(.structNewDesc(Instruction.StructNewDescOperand(result: result, fields: fields, descriptor: descriptor, rawType: info.rawValue)))
+    }
+    mutating func visitStructNewDesc(typeIndex: UInt32) throws(WasmKitError) -> Output {
+        try visitStructNewDesc(typeIndex: typeIndex, isDefault: false)
+    }
+    mutating func visitStructNewDefaultDesc(typeIndex: UInt32) throws(WasmKitError) -> Output {
+        try visitStructNewDesc(typeIndex: typeIndex, isDefault: true)
+    }
+
+    mutating func visitRefGetDesc(typeIndex: UInt32) throws(WasmKitError) -> Output {
+        try requireCustomDescriptors("ref.get_desc")
+        let (id, _, _) = try structType(typeIndex)
+        let descriptor = try descriptor(of: id, "ref.get_desc")
+        let (operandType, source) = try popRefOperand()
+        // The descriptor of an object of exactly the type is of exactly the descriptor's type.
+        var isExact = true
+        if let operandType {
+            try ValueStack.check(.some(.ref(operandType)), matches: Self.reference(to: id, isNullable: true), in: typeRegistry)
+            isExact = typeRegistry.isSubtype(operandType, of: ReferenceType(isNullable: true, heapType: .exact(typeIndex: id)))
+        }
+        let heapType: HeapType = isExact ? .exact(typeIndex: descriptor) : .concrete(typeIndex: descriptor)
+        let result = valueStack.push(.ref(ReferenceType(isNullable: false, heapType: heapType)))
+        guard let source else { return }
+        emit(.refGetDesc(Instruction.RefGetDescOperand(object: LVReg(ensureOnVReg(source)), result: LVReg(result))))
+    }
+
+    mutating func visitRefCastDescEq(_ refCast: WasmParser.Instruction.RefCastDescEq, type: HeapType) throws(WasmKitError) -> Output {
+        try requireCustomDescriptors("ref.cast_desc_eq")
+        let target = try canonicalCastType(ReferenceType(isNullable: refCast == .refCastDescEqNull, heapType: type))
+        let descriptor = try popVRegOperand(try descriptorOperand(for: target.heapType, "ref.cast_desc_eq"))
+        let (_, source) = try popCastOperand(to: target)
+        let result = valueStack.push(.ref(target))
+        guard let source, let descriptor else { return }
+        emit(
+            .refCastDescEq(
+                Instruction.RefCastDescEqOperand(
+                    value: ensureOnVReg(source), descriptor: descriptor, result: result, isNullable: target.isNullable ? 1 : 0)))
+    }
+
+    /// `br_on_cast_desc_eq` (`onFailure == false`) and `br_on_cast_desc_eq_fail`.
+    private mutating func visitBrOnCastDescEq(
+        relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType, onFailure: Bool
+    ) throws(WasmKitError) {
+        let instruction = onFailure ? "br_on_cast_desc_eq_fail" : "br_on_cast_desc_eq"
+        try requireCustomDescriptors(instruction)
+        let castFrom = try canonicalCastType(castFrom)
+        let castTo = try canonicalCastType(castTo)
+        try checkBranchingCast(from: castFrom, to: castTo)
+        let descriptorSource = try popOperand(try descriptorOperand(for: castTo.heapType, instruction))
+        let frame = try controlStack.branchTarget(relativeDepth: relativeDepth)
+        // The label takes the reference, last, which an unreachable stack would not check.
+        guard case .ref = frame.copyTypes.last else {
+            throw WasmKitError("type mismatch: a branching cast's label must take a reference type last")
+        }
+        // A reference of `castFrom` that is not of `castTo`.
+        let difference = ReferenceType(isNullable: castFrom.isNullable && !castTo.isNullable, heapType: castFrom.heapType)
+        let (taken, notTaken) = onFailure ? (difference, castTo) : (castTo, difference)
+        let (operandType, source) = try popRefOperand()
+        if let operandType {
+            try ValueStack.check(.some(.ref(operandType)), matches: .ref(castFrom), in: typeRegistry)
+        }
+        repushOperand(source, type: .some(.ref(taken)))
+        if source != nil, let descriptorSource {
+            preserveOnStack(depth: valueStack.valueHeight - frame.valueStackHeight)
+            let condition = ensureOnVReg(valueStack.peek(depth: 0))
+            let descriptor = ensureOnVReg(descriptorSource)
+            // A null descriptor traps whether or not the branch is taken.
+            emit(.checkDescriptor(Instruction.CheckDescriptorOperand(descriptor: LVReg(descriptor))))
+            let isNullable: UInt8 = castTo.isNullable ? 1 : 0
+            try emitConditionalBranch(relativeDepth: relativeDepth, frame: frame) { translator, isTaken, label in
+                translator.emitBranchIfDescriptor(
+                    onMatch: isTaken != onFailure, condition: condition, descriptor: descriptor, isNullable: isNullable, to: label)
+            }
+        }
+        try popPushValues(frame.copyTypes)
+        _ = try popAnyOperand()
+        repushOperand(source, type: .some(.ref(notTaken)))
+    }
+    mutating func visitBrOnCastDescEq(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(WasmKitError) -> Output {
+        try visitBrOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo, onFailure: false)
+    }
+    mutating func visitBrOnCastDescEqFail(relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) throws(WasmKitError) -> Output {
+        try visitBrOnCastDescEq(relativeDepth: relativeDepth, castFrom: castFrom, castTo: castTo, onFailure: true)
+    }
+
+    /// Emits a branch to `label` taken when the reference in `condition` has the descriptor in
+    /// `descriptor` (`onMatch`) or does not.
+    private mutating func emitBranchIfDescriptor(onMatch: Bool, condition: VReg, descriptor: VReg, isNullable: UInt8, to label: LabelRef) {
+        let oldPC = iseqBuilder.insertingPC
+        if onMatch {
+            iseqBuilder.emitWithLabel(Instruction.brIfCastDescEq, label) { _, selfPC, target in
+                Instruction.BrIfCastDescEqOperand(
+                    value: condition, descriptor: descriptor, offset: Int32(target.offsetFromHead - selfPC.offsetFromHead), isNullable: isNullable)
+            }
+        } else {
+            iseqBuilder.emitWithLabel(Instruction.brIfNotCastDescEq, label) { _, selfPC, target in
+                Instruction.BrIfNotCastDescEqOperand(
+                    value: condition, descriptor: descriptor, offset: Int32(target.offsetFromHead - selfPC.offsetFromHead), isNullable: isNullable)
+            }
+        }
+        self.updateInstructionMapping(from: oldPC)
     }
 
     /// Emits a branch to `label` taken when the reference in `condition` matches the cast target

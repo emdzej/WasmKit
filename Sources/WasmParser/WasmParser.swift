@@ -168,6 +168,9 @@ public struct WasmFeatureSet: OptionSet, Sendable {
         case gc
         /// The WebAssembly custom page sizes proposal
         case customPageSizes
+        /// The WebAssembly custom descriptors proposal: exact reference types, and struct types
+        /// that describe others.
+        case customDescriptors
 
         /// The bit this proposal occupies in a feature set. The values are part
         /// of the stored representation, so they must stay stable.
@@ -184,6 +187,7 @@ public struct WasmFeatureSet: OptionSet, Sendable {
             case .multiMemory: 7
             case .gc: 8
             case .customPageSizes: 9
+            case .customDescriptors: 10
             }
         }
     }
@@ -224,6 +228,9 @@ public struct WasmFeatureSet: OptionSet, Sendable {
     /// The WebAssembly custom page sizes proposal
     @_alwaysEmitIntoClient
     public static var customPageSizes: WasmFeatureSet { WasmFeatureSet(.customPageSizes) }
+    /// The WebAssembly custom descriptors proposal
+    @_alwaysEmitIntoClient
+    public static var customDescriptors: WasmFeatureSet { WasmFeatureSet(.customDescriptors) }
 
     /// The default feature set
     public static let `default`: WasmFeatureSet = [.referenceTypes, .exceptionHandling]
@@ -427,6 +434,9 @@ extension ByteStream {
                 _ = try consumeAny()
                 return .abstract(heapType)
             }
+        case 0x62 where features.contains(.customDescriptors):
+            _ = try consumeAny()
+            return .exact(typeIndex: try parseUnsigned())
         default:
             break
         }
@@ -477,14 +487,26 @@ extension ByteStream {
 
     @usableFromInline
     mutating func parseSubType(features: WasmFeatureSet) throws(WasmParserError) -> SubType {
+        var type: SubType
         switch try peek() {
         case 0x50, 0x4F:
             let isFinal = try consumeAny() == 0x4F
             let supertypes = try parseVector { (s) throws(WasmParserError) -> UInt32 in try s.parseUnsigned() }
-            return SubType(isFinal: isFinal, supertypes: supertypes, body: try parseCompositeType(features: features))
+            type = SubType(isFinal: isFinal, supertypes: supertypes, body: .structType(StructType(fields: [])))
         default:
-            return SubType(isFinal: true, supertypes: [], body: try parseCompositeType(features: features))
+            type = SubType(isFinal: true, supertypes: [], body: .structType(StructType(fields: [])))
         }
+        // The custom descriptors proposal's `describes` and then `descriptor` clauses.
+        if features.contains(.customDescriptors), try peek() == 0x4C {
+            _ = try consumeAny()
+            type.describes = try parseUnsigned()
+        }
+        if features.contains(.customDescriptors), try peek() == 0x4D {
+            _ = try consumeAny()
+            type.descriptor = try parseUnsigned()
+        }
+        type.body = try parseCompositeType(features: features)
+        return type
     }
 
     /// > Note:
@@ -640,6 +662,7 @@ extension ByteStream {
         let b = try consumeAny()
         switch b {
         case 0x00: return try .function(parseUnsigned())
+        case 0x20 where features.contains(.customDescriptors): return try .exactFunction(parseUnsigned())
         case 0x01: return try .table(parseTableType(features: features))
         case 0x02: return try .memory(parseMemoryType(features: features))
         case 0x03: return try .global(parseGlobalType(features: features))
@@ -932,6 +955,18 @@ extension Parser: BinaryInstructionDecoder {
         try parseBrOnCastImmediates()
     }
     @inlinable mutating func visitBrOnCastFail() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
+        try parseBrOnCastImmediates()
+    }
+    @inlinable mutating func visitStructNewDesc() throws(WasmParserError) -> UInt32 { try parseUnsigned() }
+    @inlinable mutating func visitStructNewDefaultDesc() throws(WasmParserError) -> UInt32 { try parseUnsigned() }
+    @inlinable mutating func visitRefGetDesc() throws(WasmParserError) -> UInt32 { try parseUnsigned() }
+    @inlinable mutating func visitRefCastDescEq(_: Instruction.RefCastDescEq) throws(WasmParserError) -> HeapType {
+        try stream.parseHeapType(features: features)
+    }
+    @inlinable mutating func visitBrOnCastDescEq() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
+        try parseBrOnCastImmediates()
+    }
+    @inlinable mutating func visitBrOnCastDescEqFail() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
         try parseBrOnCastImmediates()
     }
     @inlinable mutating func parseBrOnCastImmediates() throws(WasmParserError) -> (relativeDepth: UInt32, castFrom: ReferenceType, castTo: ReferenceType) {
