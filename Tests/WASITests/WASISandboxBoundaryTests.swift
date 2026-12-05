@@ -186,7 +186,9 @@ import WasmTypes
             try bridge.runAndClose { bridge in
                 let wasi = bridge.underlying
                 let opened = DispatchSemaphore(value: 0)
-                DispatchQueue.global().async {
+                // Threads of their own: on a loaded host, work queued on a global queue can wait
+                // longer than the test does for a thread to run it.
+                Thread.detachNewThread {
                     _ = try? wasi.path_open(
                         dirFd: 3, dirFlags: [], path: "fifo", oflags: [], fsRightsBase: [.FD_READ],
                         fsRightsInheriting: [], fdflags: [])
@@ -195,7 +197,7 @@ import WasmTypes
                 // Give the open time to block, then use the table from another thread.
                 Thread.sleep(forTimeInterval: 0.1)
                 let statted = DispatchSemaphore(value: 0)
-                DispatchQueue.global().async {
+                Thread.detachNewThread {
                     _ = try? wasi.fd_fdstat_get(fileDescriptor: 3)
                     statted.signal()
                 }

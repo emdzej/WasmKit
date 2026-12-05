@@ -10,6 +10,9 @@ import WasmParser
 @Suite
 struct CustomPageSizeTests {
     static let features = WasmFeatureSet.default.union([.customPageSizes, .threads])
+    /// Shared memories need mprotect-based bounds checking, which the engine turns off under
+    /// the address sanitizer.
+    static let sharedMemoryAvailable = !Engine.isAddressSanitizerEnabled
 
     static let module = """
         (module
@@ -59,7 +62,7 @@ struct CustomPageSizeTests {
         /// A shared memory of 1-byte pages is bounded exactly, though it ends inside a host page
         /// where no guard page can bound it, by every kind of access, across growths that cross
         /// host pages.
-        @Test
+        @Test(.enabled(if: Self.sharedMemoryAvailable, "shared memory needs mprotect bounds checking, off under ASan"))
         func sharedMemoryBoundsAreExact() throws {
             var configuration = EngineConfiguration(features: Self.features.union(.simd))
             configuration.memoryBoundsChecking = .mprotect
@@ -97,7 +100,7 @@ struct CustomPageSizeTests {
         }
 
         /// A guest sees the bytes a host function adds to a shared memory of 1-byte pages.
-        @Test
+        @Test(.enabled(if: Self.sharedMemoryAvailable, "shared memory needs mprotect bounds checking, off under ASan"))
         func sharedMemoryGrownElsewhereIsSeen() throws {
             var configuration = EngineConfiguration(features: Self.features)
             configuration.memoryBoundsChecking = .mprotect
@@ -130,7 +133,7 @@ struct CustomPageSizeTests {
         #if MultiThread
             /// A guest sees the bytes another thread adds to a shared memory of 1-byte pages, though
             /// the bound it holds, read before, is the size before.
-            @Test
+            @Test(.enabled(if: Self.sharedMemoryAvailable, "shared memory needs mprotect bounds checking, off under ASan"))
             func sharedMemoryGrownByAnotherThreadIsSeen() throws {
                 var configuration = EngineConfiguration(features: Self.features)
                 configuration.memoryBoundsChecking = .mprotect
