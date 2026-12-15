@@ -63,33 +63,29 @@ enum Spectest {
 
     /// - Parameter exclude: File names, or path suffixes such as `proposals/threads/memory.wast`.
     static func wastFiles(include: [String] = [], exclude: [String] = ["annotations.wast"]) -> [URL] {
-        #if os(Android)
-            return []
-        #else
-            return [
-                testsuitePath,
-                testsuitePath.appendingPathComponent("proposals/threads"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/function-references"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/multi-memory"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/multi-memory/threads"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/gc"),
-                rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/annotations"),
-            ].flatMap {
-                try! FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
-            }.compactMap { filePath in
-                guard filePath.pathExtension == "wast" else {
-                    return nil
-                }
-
-                if !include.isEmpty {
-                    guard include.contains(filePath.lastPathComponent) else { return nil }
-                } else {
-                    guard !exclude.contains(where: { filePath.path.hasSuffix("/" + $0) }) else { return nil }
-                }
-                return filePath
+        return [
+            testsuitePath,
+            testsuitePath.appendingPathComponent("proposals/threads"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/function-references"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/multi-memory"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/multi-memory/threads"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/gc"),
+            rootDirectory.appendingPathComponent("Tests/WasmKitTests/ExtraSuite/annotations"),
+        ].flatMap {
+            try! FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+        }.compactMap { filePath in
+            guard filePath.pathExtension == "wast" else {
+                return nil
             }
-        #endif
+
+            if !include.isEmpty {
+                guard include.contains(filePath.lastPathComponent) else { return nil }
+            } else {
+                guard !exclude.contains(where: { filePath.path.hasSuffix("/" + $0) }) else { return nil }
+            }
+            return filePath
+        }
     }
 
     static func deriveFeatureSet(wast: URL) -> WasmFeatureSet {

@@ -656,7 +656,7 @@ struct MemoryEntity: ~Copyable {
 
     /// Backing storage for a linear memory; shared memories are the `.shared` case.
     private enum Storage {
-        #if (os(macOS) || os(Linux)) && !$Embedded
+        #if os(macOS)
             case mprotect(MprotectLinearMemory)
             case shared(SharedMemoryStorage)
         #endif
@@ -671,7 +671,7 @@ struct MemoryEntity: ~Copyable {
             engineConfiguration: EngineConfiguration
         ) throws(Trap) {
             if isShared {
-                #if (os(macOS) || os(Linux)) && !$Embedded
+                #if os(macOS)
                     self = .shared(
                         try SharedMemoryStorage(
                             initialBytes: initialBytes, maxBytes: maxBytes, isMemory64: isMemory64,
@@ -682,7 +682,7 @@ struct MemoryEntity: ~Copyable {
                 #endif
             }
 
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 // `mprotect` commits whole host pages, so a memory of 1-byte pages, which may end
                 // anywhere, is allocated whole instead.
                 if !isMemory64, hasDefaultPageSize, engineConfiguration.memoryBoundsChecking == .mprotect {
@@ -700,13 +700,13 @@ struct MemoryEntity: ~Copyable {
 
         var data: UnsafeBufferPointer<UInt8> {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     return memory.makeBufferPointer()
             #endif
             case .malloc(let buffer):
                 return buffer.data
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return UnsafeBufferPointer(
                         start: shared.basePointer.assumingMemoryBound(to: UInt8.self),
@@ -718,13 +718,13 @@ struct MemoryEntity: ~Copyable {
 
         var baseAddress: UnsafeMutableRawPointer? {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     return memory.baseAddress
             #endif
             case .malloc(let buffer):
                 return buffer.baseAddress
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return shared.basePointer
             #endif
@@ -733,13 +733,13 @@ struct MemoryEntity: ~Copyable {
 
         var byteCount: Int {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     return memory.committedSize
             #endif
             case .malloc(let buffer):
                 return buffer.byteCount
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return shared.currentByteCount.load(ordering: .acquiring)
             #endif
@@ -748,13 +748,13 @@ struct MemoryEntity: ~Copyable {
 
         var trapGuardReservationSize: Int {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     return memory.reservationSize
             #endif
             case .malloc(let buffer):
                 return buffer.trapGuardReservationSize
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return shared.reservationSize
             #endif
@@ -767,13 +767,13 @@ struct MemoryEntity: ~Copyable {
         /// 1-byte pages: see `SharedMemoryStorage`.
         var boundsCheckLimit: Int {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     return memory.committedSize
             #endif
             case .malloc(let buffer):
                 return buffer.byteCount
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return shared.boundsCheckLimit
             #endif
@@ -785,19 +785,23 @@ struct MemoryEntity: ~Copyable {
         /// bounds/limiter/commit atomically; the single-threaded backings check then commit.
         mutating func grow(by pageCount: Int, pageSize: Int, maxPageCount: UInt64, resourceLimiter: any ResourceLimiter) throws -> Int {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(var memory):
-                    guard let target = try Self.checkGrow(currentBytes: memory.committedSize, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
+                    guard let target = try Self.checkGrow(currentBytes: memory.committedSize, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else {
+                        return -1
+                    }
                     try memory.grow(to: target.newByteCount)
                     self = .mprotect(memory)
                     return target.oldPages
             #endif
             case .malloc(var buffer):
-                guard let target = try Self.checkGrow(currentBytes: buffer.byteCount, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else { return -1 }
+                guard let target = try Self.checkGrow(currentBytes: buffer.byteCount, by: pageCount, pageSize: pageSize, maxPageCount: maxPageCount, resourceLimiter: resourceLimiter) else {
+                    return -1
+                }
                 try buffer.grow(to: target.newByteCount)
                 self = .malloc(buffer)
                 return target.oldPages
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared(let shared):
                     return try shared.grow(by: pageCount, resourceLimiter: resourceLimiter)
             #endif
@@ -822,13 +826,13 @@ struct MemoryEntity: ~Copyable {
 
         func deallocate() {
             switch self {
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .mprotect(let memory):
                     memory.deallocate()
             #endif
             case .malloc(let buffer):
                 buffer.deallocate()
-            #if (os(macOS) || os(Linux)) && !$Embedded
+            #if os(macOS)
                 case .shared:
                     // Ref-counted; ARC frees the backing when the last importer is released.
                     break
@@ -846,7 +850,7 @@ struct MemoryEntity: ~Copyable {
 
     /// The shared backing's `atomic.wait`/`notify` parking lot, or nil if not shared.
     var sharedParkingLot: AtomicParkingLot? {
-        #if (os(macOS) || os(Linux)) && !$Embedded
+        #if os(macOS)
             if case .shared(let shared) = storage { return shared.parkingLot }
         #endif
         return nil
@@ -883,7 +887,7 @@ struct MemoryEntity: ~Copyable {
         limit = memoryType
     }
 
-    #if (os(macOS) || os(Linux)) && !$Embedded
+    #if os(macOS)
         /// Creates a memory entity for a shared memory backed by pre-allocated `SharedMemoryStorage`.
         init(_ memoryType: MemoryType, sharedStorage: SharedMemoryStorage) {
             precondition(memoryType.shared)
@@ -1073,7 +1077,7 @@ public struct Memory: Equatable {
         )
     }
 
-    #if (os(macOS) || os(Linux)) && !$Embedded
+    #if os(macOS)
         /// Creates a store-local wrapper around a store-independent shared-memory backing.
         ///
         /// The resulting ``Memory`` belongs to `store` and must not be shared

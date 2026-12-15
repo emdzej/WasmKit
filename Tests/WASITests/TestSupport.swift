@@ -1,27 +1,14 @@
+import Darwin
 import Foundation
 
 @_spi(WASIPlatform) @testable import WASI
 @testable import WasmKit
 
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif os(Windows)
-    import ucrt
-#endif
-
 enum TestSupport {
     /// Opening a host directory as a preopen returns `EACCES` on Windows, so
     /// tests that need one run against the in-memory filesystem only there.
     static var hostPreopensUnavailable: Bool {
-        #if os(Windows)
-            return true
-        #else
-            return false
-        #endif
+        return false
     }
 
     /// `poll_oneoff` is `ENOTSUP` on Windows.
@@ -32,7 +19,7 @@ enum TestSupport {
         hostPreopensUnavailable ? [false] : [true, false]
     }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         /// Comparing paths rather than descriptor counts keeps assertions immune to whatever tests
         /// run in parallel.
         static func openDescriptorPaths() throws -> Set<String> {
@@ -196,22 +183,9 @@ enum TestSupport {
             let templatePath = tempdir.appendingPathComponent("WasmKit.XXXXXX")
             var template = [UInt8](templatePath.path.utf8).map({ UInt8($0) }) + [UInt8(0)]
 
-            #if os(Windows)
-                if _mktemp_s(&template, template.count) != 0 {
-                    throw Error(errno: errno)
-                }
-                if _mkdir(template) != 0 {
-                    throw Error(errno: errno)
-                }
-            #else
-                if mkdtemp(&template) == nil {
-                    #if os(Android)
-                        throw Error(errno: __errno().pointee)
-                    #else
-                        throw Error(errno: errno)
-                    #endif
-                }
-            #endif
+            if mkdtemp(&template) == nil {
+                throw Error(errno: errno)
+            }
 
             self.path = String(decoding: template.dropLast(), as: UTF8.self)
         }
@@ -237,34 +211,32 @@ enum TestSupport {
             )
         }
 
-        #if !os(WASI)
-            /// An opened host file exposing a raw platform file descriptor for
-            /// descriptor-based APIs, opened through the WASI module's own
-            /// platform layer so tests share its cross-platform open path.
-            struct OpenedFile {
-                private let fd: WASI.FileDescriptor
-                var fileDescriptor: CInt { fd.rawValue }
+        /// An opened host file exposing a raw platform file descriptor for
+        /// descriptor-based APIs, opened through the WASI module's own
+        /// platform layer so tests share its cross-platform open path.
+        struct OpenedFile {
+            private let fd: WASI.FileDescriptor
+            var fileDescriptor: CInt { fd.rawValue }
 
-                init(fd: WASI.FileDescriptor) {
-                    self.fd = fd
-                }
-
-                func close() throws {
-                    try fd.close()
-                }
+            init(fd: WASI.FileDescriptor) {
+                self.fd = fd
             }
 
-            /// Opens a file and returns an ``OpenedFile`` carrying a raw
-            /// platform file descriptor.
-            func openFile(at relativePath: String, _ mode: WASI.FileDescriptor.AccessMode) throws -> OpenedFile {
-                let fileURL = url.appendingPathComponent(relativePath)
-                do {
-                    return OpenedFile(fd: try WASI.FileDescriptor.open(fileURL.path, mode))
-                } catch {
-                    throw Error(description: "Failed to open \(fileURL.path): \(error)")
-                }
+            func close() throws {
+                try fd.close()
             }
-        #endif
+        }
+
+        /// Opens a file and returns an ``OpenedFile`` carrying a raw
+        /// platform file descriptor.
+        func openFile(at relativePath: String, _ mode: WASI.FileDescriptor.AccessMode) throws -> OpenedFile {
+            let fileURL = url.appendingPathComponent(relativePath)
+            do {
+                return OpenedFile(fd: try WASI.FileDescriptor.open(fileURL.path, mode))
+            } catch {
+                throw Error(description: "Failed to open \(fileURL.path): \(error)")
+            }
+        }
 
         deinit {
             _ = try? FileManager.default.removeItem(atPath: path)

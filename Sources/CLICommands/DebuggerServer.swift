@@ -1,4 +1,4 @@
-#if WasmDebuggingSupport && !os(Windows)
+#if WasmDebuggingSupport
 
     import Foundation
     import GDBRemoteProtocol

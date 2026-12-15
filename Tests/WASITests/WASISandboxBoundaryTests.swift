@@ -145,36 +145,34 @@ import WasmTypes
         }
     }
 
-    #if !os(Windows)
-        /// Vectored reads and writes of a host file, at its position and at an offset.
-        @Test func vectoredIOOnAHostFile() throws {
-            let directory = try TestSupport.TemporaryDirectory()
-            try directory.createFile(at: "file.txt", contents: "")
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([.init(guestPath: "/", hostPath: directory.path)]))
-            try bridge.runAndClose { bridge in
-                let wasi = bridge.underlying
-                let memory = TestSupport.TestGuestMemory()
-                let fd = try wasi.path_open(
-                    dirFd: 3, dirFlags: [], path: "file.txt", oflags: [],
-                    fsRightsBase: [.FD_READ, .FD_WRITE, .FD_SEEK], fsRightsInheriting: [], fdflags: [])
-                let pieces = ["abc", "", "defg", "h"].map { Array($0.utf8) }
-                #expect(try wasi.fd_write(fileDescriptor: fd, ioVectors: try memory.writeIOVecs(pieces), memory: memory) == 8)
-                #expect(try wasi.fd_pwrite(fd: fd, iovs: try memory.writeIOVecs([Array("XY".utf8), Array("Z".utf8)]), offset: 2, memory: memory) == 3)
+    /// Vectored reads and writes of a host file, at its position and at an offset.
+    @Test func vectoredIOOnAHostFile() throws {
+        let directory = try TestSupport.TemporaryDirectory()
+        try directory.createFile(at: "file.txt", contents: "")
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([.init(guestPath: "/", hostPath: directory.path)]))
+        try bridge.runAndClose { bridge in
+            let wasi = bridge.underlying
+            let memory = TestSupport.TestGuestMemory()
+            let fd = try wasi.path_open(
+                dirFd: 3, dirFlags: [], path: "file.txt", oflags: [],
+                fsRightsBase: [.FD_READ, .FD_WRITE, .FD_SEEK], fsRightsInheriting: [], fdflags: [])
+            let pieces = ["abc", "", "defg", "h"].map { Array($0.utf8) }
+            #expect(try wasi.fd_write(fileDescriptor: fd, ioVectors: try memory.writeIOVecs(pieces), memory: memory) == 8)
+            #expect(try wasi.fd_pwrite(fd: fd, iovs: try memory.writeIOVecs([Array("XY".utf8), Array("Z".utf8)]), offset: 2, memory: memory) == 3)
 
-                _ = try wasi.fd_seek(fd: fd, offset: 0, whence: .SET)
-                let readVecs = try memory.readIOVecs(sizes: [2, 0, 5, 10])
-                #expect(try wasi.fd_read(fd: fd, iovs: readVecs, memory: memory) == 8)
-                #expect(Array(try memory.loadIOVecs(readVecs).joined().prefix(8)) == Array("abXYZfgh".utf8))
+            _ = try wasi.fd_seek(fd: fd, offset: 0, whence: .SET)
+            let readVecs = try memory.readIOVecs(sizes: [2, 0, 5, 10])
+            #expect(try wasi.fd_read(fd: fd, iovs: readVecs, memory: memory) == 8)
+            #expect(Array(try memory.loadIOVecs(readVecs).joined().prefix(8)) == Array("abXYZfgh".utf8))
 
-                let preadVecs = try memory.readIOVecs(sizes: [1, 2])
-                #expect(try wasi.fd_pread(fd: fd, iovs: preadVecs, offset: 5, memory: memory) == 3)
-                #expect(try memory.loadIOVecs(preadVecs).joined().map { $0 } == Array("fgh".utf8))
-            }
+            let preadVecs = try memory.readIOVecs(sizes: [1, 2])
+            #expect(try wasi.fd_pread(fd: fd, iovs: preadVecs, offset: 5, memory: memory) == 3)
+            #expect(try memory.loadIOVecs(preadVecs).joined().map { $0 } == Array("fgh".utf8))
         }
-    #endif
+    }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         /// Opening a FIFO blocks until it has a writer. Other descriptor calls go on meanwhile,
         /// as the open does not hold the descriptor table's lock.
         @Test func aBlockingOpenDoesNotBlockOtherCalls() throws {
@@ -217,45 +215,43 @@ import WasmTypes
 
     // MARK: - Directory entries
 
-    #if !os(Windows)
-        /// Listing a directory through a buffer too small for it, as wasi-libc does: each call
-        /// continues from the cookie of the last entry that fit, which the next call either
-        /// continues the kept stream at or replays.
-        @Test func aDirectoryIsListedAcrossCallsOnce() throws {
-            let directory = try TestSupport.TemporaryDirectory()
-            let names = (0..<40).map { "file-\($0)-" + String(repeating: "x", count: $0 % 7) }
-            for name in names { try directory.createFile(at: name, contents: "") }
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([.init(guestPath: "/", hostPath: directory.path)]))
-            try bridge.runAndClose { bridge in
-                let wasi = bridge.underlying
-                let memory = TestSupport.TestGuestMemory()
-                let bufferSize: UInt32 = 100
-                let buffer = UnsafeGuestBufferPointer<UInt8>(baseAddress: .init(offset: 0x1000), count: bufferSize)
-                var cookie: WASIAbi.DirCookie = 0
-                var listed: [String] = []
-                var calls = 0
-                while true {
-                    calls += 1
-                    let used = try wasi.fd_readdir(fd: 3, buffer: buffer, cookie: cookie, memory: memory)
-                    let bytes = memory.read(count: Int(used), at: 0x1000)
-                    var offset = 0
-                    // Entries that fit whole: a 24-byte dirent, then the name.
-                    while offset + 24 <= bytes.count {
-                        let next = bytes[offset..<offset + 8].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-                        let nameLength = Int(bytes[offset + 16..<offset + 20].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
-                        guard offset + 24 + nameLength <= bytes.count else { break }
-                        listed.append(String(decoding: bytes[offset + 24..<offset + 24 + nameLength], as: UTF8.self))
-                        cookie = next
-                        offset += 24 + nameLength
-                    }
-                    guard used == bufferSize else { break }
-                    #expect(calls < 100)
+    /// Listing a directory through a buffer too small for it, as wasi-libc does: each call
+    /// continues from the cookie of the last entry that fit, which the next call either
+    /// continues the kept stream at or replays.
+    @Test func aDirectoryIsListedAcrossCallsOnce() throws {
+        let directory = try TestSupport.TemporaryDirectory()
+        let names = (0..<40).map { "file-\($0)-" + String(repeating: "x", count: $0 % 7) }
+        for name in names { try directory.createFile(at: name, contents: "") }
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([.init(guestPath: "/", hostPath: directory.path)]))
+        try bridge.runAndClose { bridge in
+            let wasi = bridge.underlying
+            let memory = TestSupport.TestGuestMemory()
+            let bufferSize: UInt32 = 100
+            let buffer = UnsafeGuestBufferPointer<UInt8>(baseAddress: .init(offset: 0x1000), count: bufferSize)
+            var cookie: WASIAbi.DirCookie = 0
+            var listed: [String] = []
+            var calls = 0
+            while true {
+                calls += 1
+                let used = try wasi.fd_readdir(fd: 3, buffer: buffer, cookie: cookie, memory: memory)
+                let bytes = memory.read(count: Int(used), at: 0x1000)
+                var offset = 0
+                // Entries that fit whole: a 24-byte dirent, then the name.
+                while offset + 24 <= bytes.count {
+                    let next = bytes[offset..<offset + 8].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+                    let nameLength = Int(bytes[offset + 16..<offset + 20].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+                    guard offset + 24 + nameLength <= bytes.count else { break }
+                    listed.append(String(decoding: bytes[offset + 24..<offset + 24 + nameLength], as: UTF8.self))
+                    cookie = next
+                    offset += 24 + nameLength
                 }
-                #expect(listed.sorted() == (names + [".", ".."]).sorted())
+                guard used == bufferSize else { break }
+                #expect(calls < 100)
             }
+            #expect(listed.sorted() == (names + [".", ".."]).sorted())
         }
-    #endif
+    }
 
     @Test func aDirentCutShortStaysInsideItsBuffer() throws {
         let memory = TestSupport.TestGuestMemory()
@@ -275,59 +271,57 @@ import WasmTypes
 
     // MARK: - Symlinks
 
-    #if !os(Windows)
-        private func withHostDirectory(
-            _ body: (WASIImplementation, TestSupport.TemporaryDirectory) throws -> Void
-        ) throws {
-            let directory = try TestSupport.TemporaryDirectory()
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([.init(guestPath: "/dir", hostPath: directory.path)]))
-            try bridge.runAndClose { try body($0.underlying, directory) }
-        }
+    private func withHostDirectory(
+        _ body: (WASIImplementation, TestSupport.TemporaryDirectory) throws -> Void
+    ) throws {
+        let directory = try TestSupport.TemporaryDirectory()
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([.init(guestPath: "/dir", hostPath: directory.path)]))
+        try bridge.runAndClose { try body($0.underlying, directory) }
+    }
 
-        /// Following a link to a host path would reveal that file's size, inode and times.
-        @Test func statFollowingALinkOutOfThePreopenIsRefused() throws {
-            try withHostDirectory { wasi, directory in
-                try directory.createFile(at: "inside.txt", contents: "12345")
-                try directory.createSymlink(at: "escape", to: "/etc/hosts")
-                try directory.createSymlink(at: "updown", to: "../escape")
-                try directory.createSymlink(at: "inside", to: "inside.txt")
-                try directory.createSymlink(at: "chain", to: "inside")
-                try directory.createSymlink(at: "loop", to: "loop")
-                #expect(throws: WASIAbi.Errno.EPERM) {
-                    _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "escape")
-                }
-                #expect(throws: WASIAbi.Errno.EPERM) {
-                    _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "updown")
-                }
-                #expect(throws: WASIAbi.Errno.ELOOP) {
-                    _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "loop")
-                }
-                // The link itself, and links that stay inside, still work.
-                #expect(try wasi.path_filestat_get(dirFd: 3, flags: [], path: "escape").filetype == .SYMBOLIC_LINK)
-                #expect(try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "chain").size == 5)
+    /// Following a link to a host path would reveal that file's size, inode and times.
+    @Test func statFollowingALinkOutOfThePreopenIsRefused() throws {
+        try withHostDirectory { wasi, directory in
+            try directory.createFile(at: "inside.txt", contents: "12345")
+            try directory.createSymlink(at: "escape", to: "/etc/hosts")
+            try directory.createSymlink(at: "updown", to: "../escape")
+            try directory.createSymlink(at: "inside", to: "inside.txt")
+            try directory.createSymlink(at: "chain", to: "inside")
+            try directory.createSymlink(at: "loop", to: "loop")
+            #expect(throws: WASIAbi.Errno.EPERM) {
+                _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "escape")
+            }
+            #expect(throws: WASIAbi.Errno.EPERM) {
+                _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "updown")
+            }
+            #expect(throws: WASIAbi.Errno.ELOOP) {
+                _ = try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "loop")
+            }
+            // The link itself, and links that stay inside, still work.
+            #expect(try wasi.path_filestat_get(dirFd: 3, flags: [], path: "escape").filetype == .SYMBOLIC_LINK)
+            #expect(try wasi.path_filestat_get(dirFd: 3, flags: .SYMLINK_FOLLOW, path: "chain").size == 5)
+        }
+    }
+
+    @Test func anAbsoluteSymlinkTargetIsRefused() throws {
+        try withHostDirectory { wasi, _ in
+            #expect(throws: WASIAbi.Errno.EPERM) {
+                try wasi.path_symlink(oldPath: "/etc/hosts", dirFd: 3, newPath: "escape")
             }
         }
+    }
 
-        @Test func anAbsoluteSymlinkTargetIsRefused() throws {
-            try withHostDirectory { wasi, _ in
-                #expect(throws: WASIAbi.Errno.EPERM) {
-                    try wasi.path_symlink(oldPath: "/etc/hosts", dirFd: 3, newPath: "escape")
-                }
-            }
+    /// Lookup flags only govern the final component: `l/f` opens through the link `l`.
+    @Test func anIntermediateSymlinkIsFollowedWithoutTheFollowFlag() throws {
+        try withHostDirectory { wasi, directory in
+            try directory.createDir(at: "d")
+            try directory.createFile(at: "d/f", contents: "x")
+            try directory.createSymlink(at: "l", to: "d")
+            let fd = try wasi.path_open(
+                dirFd: 3, dirFlags: [], path: "l/f", oflags: [],
+                fsRightsBase: .FD_READ, fsRightsInheriting: [], fdflags: [])
+            try wasi.fd_close(fd: fd)
         }
-
-        /// Lookup flags only govern the final component: `l/f` opens through the link `l`.
-        @Test func anIntermediateSymlinkIsFollowedWithoutTheFollowFlag() throws {
-            try withHostDirectory { wasi, directory in
-                try directory.createDir(at: "d")
-                try directory.createFile(at: "d/f", contents: "x")
-                try directory.createSymlink(at: "l", to: "d")
-                let fd = try wasi.path_open(
-                    dirFd: 3, dirFlags: [], path: "l/f", oflags: [],
-                    fsRightsBase: .FD_READ, fsRightsInheriting: [], fdflags: [])
-                try wasi.fd_close(fd: fd)
-            }
-        }
-    #endif
+    }
 }

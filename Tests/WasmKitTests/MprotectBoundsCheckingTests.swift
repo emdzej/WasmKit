@@ -1,4 +1,4 @@
-#if os(macOS) || os(Linux)
+#if os(macOS)
 
     import Testing
     @testable import WasmKit

@@ -67,7 +67,7 @@ import WasmTypes
         }
     }
 
-    #if FileSystem && !os(WASI)
+    #if FileSystem
         /// A 16-byte file whose custom section claims 1 GiB: the read must fail once the file
         /// runs out, without first reserving the claimed size.
         @Test func aClaimedSectionSizeIsNotReservedUpFront() throws {

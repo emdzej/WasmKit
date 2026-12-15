@@ -2,63 +2,22 @@
 // for the PAL design rule: declarations here are unconditional; platform
 // switches live only inside bodies, with the `#else` arm reporting
 // `WASIAbi.Errno.ENOTSUP`.
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif canImport(Android)
-    import Android
-#elseif os(Windows)
-    import ucrt
-    import WinSDK
-#elseif os(WASI)
-    import CWASIPlatform
-    import WASILibc
-#endif
+import Darwin
 
 // MARK: - Internal libc indirections
 
-#if canImport(Glibc) || canImport(Android)
-    // Glibc and Bionic define `UTIME_NOW`/`UTIME_OMIT` as complex macros that
-    // ClangImporter can't import; the values are identical across platforms.
-    private var UTIME_NOW: Int { (1 << 30) - 1 }
-    private var UTIME_OMIT: Int { (1 << 30) - 2 }
-#endif
-
-#if canImport(Android)
-    // Bionic defines `O_SYNC` as a complex macro (`__O_SYNC | O_DSYNC`) that
-    // ClangImporter can't import.
-    private var O_SYNC: CInt { 0o4010000 }
-#endif
-
 var _palErrno: CInt {
-    #if os(Windows)
-        var value: CInt = 0
-        _get_errno(&value)
-        return value
-    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-        return errno
-    #else
-        return -1
-    #endif
+    return errno
 }
 
 var _palENOTSUP: CInt {
-    #if os(Windows) || canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-        return ENOTSUP
-    #else
-        return -1
-    #endif
+    return ENOTSUP
 }
 
 func _palStrerror(_ error: CInt) -> String {
-    #if os(Windows) || canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-        if let message = strerror(error) {
-            return String(cString: message)
-        }
-    #endif
+    if let message = strerror(error) {
+        return String(cString: message)
+    }
     return "errno \(error)"
 }
 
@@ -70,9 +29,7 @@ func valueOrErrno<I: FixedWidthInteger>(retryOnInterrupt: Bool = true, _ body: (
         let result = body()
         if result >= 0 { return result }
         let errnoValue = _palErrno
-        #if os(Windows) || canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            if retryOnInterrupt && errnoValue == EINTR { continue }
-        #endif
+        if retryOnInterrupt && errnoValue == EINTR { continue }
         throw _wasiError(fromErrno: errnoValue)
     }
 }
@@ -84,13 +41,7 @@ struct FileDescriptor: Sendable, Hashable {
 
     /// The platform's maximum path length, used to size symlink buffers.
     static var maximumPathLength: Int {
-        #if os(WASI)
-            return Int(WASI_PLATFORM_PATH_MAX)
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            return Int(PATH_MAX)
-        #else
-            return 4096
-        #endif
+        return Int(PATH_MAX)
     }
 
     // MARK: Opening
@@ -101,111 +52,61 @@ struct FileDescriptor: Sendable, Hashable {
         options: OpenOptions = [],
         permissions: FilePermissions = []
     ) throws -> FileDescriptor {
-        #if os(Windows)
-            var fd: CInt = -1
-            var flags = _windowsAccessFlags(mode) | _O_BINARY
-            if options.contains(.append) { flags |= _O_APPEND }
-            if options.contains(.create) { flags |= _O_CREAT }
-            if options.contains(.exclusiveCreate) { flags |= _O_EXCL }
-            if options.contains(.truncate) { flags |= _O_TRUNC }
-            let err = path.withCString(encodedAs: UTF16.self) { widePath in
-                _wsopen_s(&fd, widePath, flags, _SH_DENYNO, _S_IREAD | _S_IWRITE)
-            }
-            guard err == 0 else { throw _wasiError(fromErrno: err) }
-            return FileDescriptor(rawValue: fd)
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            let flags = _posixAccessFlags(mode) | _posixOpenFlags(options)
-            let fd = try valueOrErrno {
-                path.withCString { _pal_open($0, flags, _palMode(permissions)) }
-            }
-            return FileDescriptor(rawValue: fd)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let flags = _posixAccessFlags(mode) | _posixOpenFlags(options)
+        let fd = try valueOrErrno {
+            path.withCString { _pal_open($0, flags, _palMode(permissions)) }
+        }
+        return FileDescriptor(rawValue: fd)
     }
 
     /// Opens a host directory for use as a WASI preopen.
     static func openPreopenDirectory(_ path: String) throws -> FileDescriptor {
-        #if os(Windows) || os(WASI)
-            return try open(path, .readWrite)
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            let fd = try valueOrErrno {
-                path.withCString { _pal_open($0, O_DIRECTORY, 0) }
-            }
-            return FileDescriptor(rawValue: fd)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let fd = try valueOrErrno {
+            path.withCString { _pal_open($0, O_DIRECTORY, 0) }
+        }
+        return FileDescriptor(rawValue: fd)
     }
 
     // MARK: Core IO
 
     func close() throws {
-        #if os(Windows)
-            try valueOrErrno(retryOnInterrupt: false) { _close(rawValue) }
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) { _pal_close(rawValue) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) { _pal_close(rawValue) }
     }
 
     func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
         guard let base = buffer.baseAddress, buffer.count > 0 else { return 0 }
-        #if os(Windows)
-            return try Int(valueOrErrno { _read(rawValue, base, UInt32(min(buffer.count, Int(Int32.max)))) })
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            return try valueOrErrno { _pal_read(rawValue, base, buffer.count) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        return try valueOrErrno { _pal_read(rawValue, base, buffer.count) }
     }
 
     func write(_ buffer: UnsafeRawBufferPointer) throws -> Int {
         guard let base = buffer.baseAddress, buffer.count > 0 else { return 0 }
-        #if os(Windows)
-            return try Int(valueOrErrno { _write(rawValue, base, UInt32(min(buffer.count, Int(Int32.max)))) })
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            return try valueOrErrno { _pal_write(rawValue, base, buffer.count) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        return try valueOrErrno { _pal_write(rawValue, base, buffer.count) }
     }
 
     // MARK: Vectored IO
 
     /// `readv`: reads into `buffers` in order, and returns the total read.
     func read(into buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            return try Self.withIOVecs(buffers) { iovecs, count in
-                try valueOrErrno { readv(rawValue, iovecs, count) }
-            }
-        #else
-            return try Self.eachBuffer(buffers) { try read(into: $0) }
-        #endif
+        return try Self.withIOVecs(buffers) { iovecs, count in
+            try valueOrErrno { readv(rawValue, iovecs, count) }
+        }
     }
 
     /// `writev`: writes `buffers` in order, and returns the total written.
     func write(_ buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            return try Self.withIOVecs(buffers) { iovecs, count in
-                try valueOrErrno { writev(rawValue, iovecs, count) }
-            }
-        #else
-            return try Self.eachBuffer(buffers) { try write(UnsafeRawBufferPointer($0)) }
-        #endif
+        return try Self.withIOVecs(buffers) { iovecs, count in
+            try valueOrErrno { writev(rawValue, iovecs, count) }
+        }
     }
 
     /// `preadv`: reads into `buffers` at the given absolute offset without changing the current
     /// offset, and returns the total read.
     func read(fromAbsoluteOffset offset: Int64, into buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            if Self.hasPositionalVectoredIO {
-                return try Self.withIOVecs(buffers) { iovecs, count in
-                    try valueOrErrno { preadv(rawValue, iovecs, count, off_t(offset)) }
-                }
+        if Self.hasPositionalVectoredIO {
+            return try Self.withIOVecs(buffers) { iovecs, count in
+                try valueOrErrno { preadv(rawValue, iovecs, count, off_t(offset)) }
             }
-        #endif
+        }
         var position = offset
         return try Self.eachBuffer(buffers) { buffer in
             let count = try read(fromAbsoluteOffset: position, into: buffer)
@@ -217,31 +118,29 @@ struct FileDescriptor: Sendable, Hashable {
     /// Writes all of `buffers` at the given absolute offset, with `pwritev`, and returns the
     /// total written.
     func writeAll(toAbsoluteOffset offset: Int64, _ buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            if Self.hasPositionalVectoredIO {
-                var remaining = buffers.filter { $0.count > 0 }
-                var written = 0
-                while !remaining.isEmpty {
-                    let count = try Self.withIOVecs(remaining) { iovecs, count in
-                        try valueOrErrno { pwritev(rawValue, iovecs, count, off_t(offset) + off_t(written)) }
-                    }
-                    guard count > 0 else { break }
-                    written += count
-                    // Drop what was written, so the next call writes the rest.
-                    var advance = count
-                    while advance > 0, let first = remaining.first {
-                        if advance >= first.count {
-                            advance -= first.count
-                            remaining.removeFirst()
-                        } else {
-                            remaining[0] = UnsafeMutableRawBufferPointer(rebasing: first[advance...])
-                            advance = 0
-                        }
+        if Self.hasPositionalVectoredIO {
+            var remaining = buffers.filter { $0.count > 0 }
+            var written = 0
+            while !remaining.isEmpty {
+                let count = try Self.withIOVecs(remaining) { iovecs, count in
+                    try valueOrErrno { pwritev(rawValue, iovecs, count, off_t(offset) + off_t(written)) }
+                }
+                guard count > 0 else { break }
+                written += count
+                // Drop what was written, so the next call writes the rest.
+                var advance = count
+                while advance > 0, let first = remaining.first {
+                    if advance >= first.count {
+                        advance -= first.count
+                        remaining.removeFirst()
+                    } else {
+                        remaining[0] = UnsafeMutableRawBufferPointer(rebasing: first[advance...])
+                        advance = 0
                     }
                 }
-                return written
             }
-        #endif
+            return written
+        }
         var position = offset
         return try Self.eachBuffer(buffers) { buffer in
             let count = try writeAll(toAbsoluteOffset: position, buffer)
@@ -264,37 +163,24 @@ struct FileDescriptor: Sendable, Hashable {
         return total
     }
 
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-        /// Whether `preadv` and `pwritev` exist: Darwin has them since macOS 11 and iOS 14.
-        private static var hasPositionalVectoredIO: Bool {
-            #if canImport(Darwin)
-                if #available(macOS 11.0, iOS 14.0, watchOS 7.0, tvOS 14.0, *) { return true }
-                return false
-            #else
-                return true
-            #endif
-        }
+    /// Whether `preadv` and `pwritev` exist: Darwin has them since macOS 11 and iOS 14.
+    private static var hasPositionalVectoredIO: Bool {
+        if #available(macOS 11.0, iOS 14.0, watchOS 7.0, tvOS 14.0, *) { return true }
+        return false
+    }
 
-        private static func withIOVecs<R>(
-            _ buffers: [UnsafeMutableRawBufferPointer], _ body: (UnsafePointer<iovec>, CInt) throws -> R
-        ) throws -> R {
-            let iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
-            return try iovecs.withUnsafeBufferPointer { try body($0.baseAddress!, CInt(iovecs.count)) }
-        }
-    #endif
+    private static func withIOVecs<R>(
+        _ buffers: [UnsafeMutableRawBufferPointer], _ body: (UnsafePointer<iovec>, CInt) throws -> R
+    ) throws -> R {
+        let iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
+        return try iovecs.withUnsafeBufferPointer { try body($0.baseAddress!, CInt(iovecs.count)) }
+    }
 
     /// Reads at the given absolute offset without changing the current offset
     /// (except on Windows, where the CRT offers no `pread` and the offset moves).
     func read(fromAbsoluteOffset offset: Int64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
-        #if os(Windows)
-            _ = try seek(offset: offset, from: .start)
-            return try read(into: buffer)
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            guard let base = buffer.baseAddress, buffer.count > 0 else { return 0 }
-            return try valueOrErrno { pread(rawValue, base, buffer.count, off_t(offset)) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        guard let base = buffer.baseAddress, buffer.count > 0 else { return 0 }
+        return try valueOrErrno { pread(rawValue, base, buffer.count, off_t(offset)) }
     }
 
     /// Writes all of `buffer` at the given absolute offset.
@@ -304,79 +190,30 @@ struct FileDescriptor: Sendable, Hashable {
 
     /// Writes all of `buffer` at the given absolute offset.
     func writeAll(toAbsoluteOffset offset: Int64, _ buffer: UnsafeRawBufferPointer) throws -> Int {
-        #if os(Windows)
-            _ = try seek(offset: offset, from: .start)
-            var written = 0
-            while written < buffer.count {
-                written += try write(UnsafeRawBufferPointer(rebasing: buffer[written...]))
+        guard let base = buffer.baseAddress else { return 0 }
+        var written = 0
+        while written < buffer.count {
+            written += try valueOrErrno {
+                pwrite(rawValue, base + written, buffer.count - written, off_t(offset) + off_t(written))
             }
-            return written
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            guard let base = buffer.baseAddress else { return 0 }
-            var written = 0
-            while written < buffer.count {
-                written += try valueOrErrno {
-                    pwrite(rawValue, base + written, buffer.count - written, off_t(offset) + off_t(written))
-                }
-            }
-            return written
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
+        return written
     }
 
     func seek(offset: Int64, from whence: SeekOrigin) throws -> Int64 {
-        #if os(Windows)
-            return try valueOrErrno(retryOnInterrupt: false) { _lseeki64(rawValue, offset, _seekWhence(whence)) }
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            return try Int64(valueOrErrno(retryOnInterrupt: false) { lseek(rawValue, off_t(offset), _seekWhence(whence)) })
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        return try Int64(valueOrErrno(retryOnInterrupt: false) { lseek(rawValue, off_t(offset), _seekWhence(whence)) })
     }
 
     func truncate(size: Int64) throws {
-        #if os(Windows)
-            var info = FILE_END_OF_FILE_INFO()
-            info.EndOfFile.QuadPart = size
-            let handle = HANDLE(bitPattern: _get_osfhandle(rawValue))
-            guard SetFileInformationByHandle(handle, FileEndOfFileInfo, &info, DWORD(MemoryLayout.size(ofValue: info))) else {
-                throw _wasiError(fromWin32: GetLastError())
-            }
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno { ftruncate(rawValue, off_t(size)) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno { ftruncate(rawValue, off_t(size)) }
     }
 
     func sync() throws {
-        #if os(Windows)
-            let handle = HANDLE(bitPattern: _get_osfhandle(rawValue))
-            guard FlushFileBuffers(handle) else {
-                throw _wasiError(fromWin32: GetLastError())
-            }
-        #elseif canImport(Darwin)
-            try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_FULLFSYNC) }
-        #elseif canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) { fsync(rawValue) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_FULLFSYNC) }
     }
 
     func datasync() throws {
-        #if os(Windows)
-            try sync()
-        #elseif canImport(Darwin)
-            try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_FULLFSYNC) }
-        #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
-            try valueOrErrno(retryOnInterrupt: false) { fdatasync(rawValue) }
-        #elseif os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) { fsync(rawValue) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_FULLFSYNC) }
     }
 
     // MARK: Status and metadata
@@ -384,86 +221,36 @@ struct FileDescriptor: Sendable, Hashable {
     /// The file status flags, from `fcntl(F_GETFL)` where available. Only
     /// bits representable as `OpenOptions` are reported.
     func status() throws -> OpenOptions {
-        #if os(Windows)
-            // The CRT offers no F_GETFL equivalent; report no flags.
-            return []
-        #elseif os(WASI)
-            throw WASIAbi.Errno.ENOTSUP
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            let flags = try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_GETFL) }
-            return _neutralOpenOptions(posixFlags: flags)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let flags = try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_GETFL) }
+        return _neutralOpenOptions(posixFlags: flags)
     }
 
     func setStatus(_ options: OpenOptions) throws {
-        #if os(Windows)
-            // The CRT offers no F_SETFL equivalent; accept and ignore.
-        #elseif os(WASI)
-            throw WASIAbi.Errno.ENOTSUP
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_SETFL, _posixOpenFlags(options)) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_SETFL, _posixOpenFlags(options)) }
     }
 
     /// Queries file metadata; the C equivalent is `fstat`.
     func attributes() throws -> Attributes {
-        #if os(Windows)
-            var info = BY_HANDLE_FILE_INFORMATION()
-            let handle = HANDLE(bitPattern: _get_osfhandle(rawValue))
-            guard GetFileInformationByHandle(handle, &info) else {
-                throw _wasiError(fromWin32: GetLastError())
-            }
-            return Attributes(windowsFileInformation: info)
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            var statBuffer = stat()
-            try valueOrErrno(retryOnInterrupt: false) { fstat(rawValue, &statBuffer) }
-            return Attributes(stat: statBuffer)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var statBuffer = stat()
+        try valueOrErrno(retryOnInterrupt: false) { fstat(rawValue, &statBuffer) }
+        return Attributes(stat: statBuffer)
     }
 
     /// Sets the access/modification timestamps; the C equivalent is `futimens`.
     func setTimes(access: FileTime = .omit, modification: FileTime = .omit) throws {
-        #if os(Windows)
-            let handle = HANDLE(bitPattern: _get_osfhandle(rawValue))
-            var atime = try _windowsFILETIME(from: access)
-            var mtime = try _windowsFILETIME(from: modification)
-            guard atime != nil || mtime != nil else { return }
-            let ok = _withOptionalPointer(to: &atime) { atimePtr in
-                _withOptionalPointer(to: &mtime) { mtimePtr in
-                    SetFileTime(handle, nil, atimePtr, mtimePtr)
-                }
-            }
-            guard ok else { throw _wasiError(fromWin32: GetLastError()) }
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            let times = ContiguousArray([_posixTimespec(access), _posixTimespec(modification)])
-            _ = try times.withUnsafeBufferPointer { timesPtr in
-                try valueOrErrno(retryOnInterrupt: false) { futimens(rawValue, timesPtr.baseAddress!) }
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let times = ContiguousArray([_posixTimespec(access), _posixTimespec(modification)])
+        _ = try times.withUnsafeBufferPointer { timesPtr in
+            try valueOrErrno(retryOnInterrupt: false) { futimens(rawValue, timesPtr.baseAddress!) }
+        }
     }
 
     /// Announces an intent to read the given region ahead of time.
     /// Best-effort: platforms without a read-advisory syscall treat this
     /// as a no-op, as do offsets or lengths the platform call can't represent.
     func adviseWillNeedRead(offset: UInt64, length: UInt64) throws {
-        #if canImport(Darwin)
-            guard let offset = Int64(exactly: offset), let length = Int32(exactly: length) else { return }
-            var advisory = radvisory(ra_offset: off_t(offset), ra_count: length)
-            try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_RDADVISE, &advisory) }
-        #elseif os(Linux) || os(Android)
-            guard let offset = Int(exactly: offset), let length = Int(exactly: length) else { return }
-            let result = posix_fadvise(rawValue, off_t(offset), off_t(length), CInt(POSIX_FADV_WILLNEED))
-            // posix_fadvise returns the error number directly instead of setting errno.
-            guard result == 0 else { throw _wasiError(fromErrno: result) }
-        #endif
+        guard let offset = Int64(exactly: offset), let length = Int32(exactly: length) else { return }
+        var advisory = radvisory(ra_offset: off_t(offset), ra_count: length)
+        try valueOrErrno(retryOnInterrupt: false) { fcntl(rawValue, F_RDADVISE, &advisory) }
     }
 
     // MARK: Directory-relative operations
@@ -475,86 +262,62 @@ struct FileDescriptor: Sendable, Hashable {
         options: OpenOptions = [],
         permissions: FilePermissions = []
     ) throws -> FileDescriptor {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            let flags = _posixAccessFlags(mode) | _posixOpenFlags(options)
-            let fd = try valueOrErrno {
-                path.withCString { openat(rawValue, $0, flags, _palMode(permissions)) }
-            }
-            return FileDescriptor(rawValue: fd)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let flags = _posixAccessFlags(mode) | _posixOpenFlags(options)
+        let fd = try valueOrErrno {
+            path.withCString { openat(rawValue, $0, flags, _palMode(permissions)) }
+        }
+        return FileDescriptor(rawValue: fd)
     }
 
     /// Queries metadata of a path relative to this directory descriptor;
     /// the C equivalent is `fstatat`.
     func attributes(at path: String, options: AtOptions = []) throws -> Attributes {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            var statBuffer = stat()
-            try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString { fstatat(rawValue, $0, &statBuffer, options.contains(.noFollow) ? AT_SYMLINK_NOFOLLOW : 0) }
-            }
-            return Attributes(stat: statBuffer)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var statBuffer = stat()
+        try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString { fstatat(rawValue, $0, &statBuffer, options.contains(.noFollow) ? AT_SYMLINK_NOFOLLOW : 0) }
+        }
+        return Attributes(stat: statBuffer)
     }
 
     /// Removes a file or directory entry relative to this directory
     /// descriptor; the C equivalent is `unlinkat`.
     func remove(at path: String, options: RemoveOptions = []) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString { unlinkat(rawValue, $0, options.contains(.removeDirectory) ? AT_REMOVEDIR : 0) }
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString { unlinkat(rawValue, $0, options.contains(.removeDirectory) ? AT_REMOVEDIR : 0) }
+        }
     }
 
     /// Creates a directory relative to this directory descriptor; the C
     /// equivalent is `mkdirat`.
     func createDirectory(at path: String, permissions: FilePermissions) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString { mkdirat(rawValue, $0, _palMode(permissions)) }
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString { mkdirat(rawValue, $0, _palMode(permissions)) }
+        }
     }
 
     /// Creates a symlink at `link` (relative to this directory descriptor)
     /// pointing to `original`; the C equivalent is `symlinkat`.
     func createSymlink(original: String, link: String) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) {
-                original.withCString { originalCStr in
-                    link.withCString { linkCStr in
-                        symlinkat(originalCStr, rawValue, linkCStr)
-                    }
+        try valueOrErrno(retryOnInterrupt: false) {
+            original.withCString { originalCStr in
+                link.withCString { linkCStr in
+                    symlinkat(originalCStr, rawValue, linkCStr)
                 }
             }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
     }
 
     /// Creates a hard link at `newPath` (relative to `newDir`) to `path` (relative to this
     /// directory descriptor), without following a symlink at `path`; the C equivalent is
     /// `linkat` with no flags.
     func createHardLink(at path: String, to newDir: FileDescriptor, at newPath: String) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString { oldCStr in
-                    newPath.withCString { newCStr in
-                        linkat(rawValue, oldCStr, newDir.rawValue, newCStr, 0)
-                    }
+        try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString { oldCStr in
+                newPath.withCString { newCStr in
+                    linkat(rawValue, oldCStr, newDir.rawValue, newCStr, 0)
                 }
             }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
     }
 
     /// Sets the access/modification timestamps of a path relative to this directory
@@ -563,17 +326,13 @@ struct FileDescriptor: Sendable, Hashable {
         at path: String, access: FileTime = .omit, modification: FileTime = .omit,
         options: AtOptions = []
     ) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            let times = ContiguousArray([_posixTimespec(access), _posixTimespec(modification)])
-            let flags = options.contains(.noFollow) ? AT_SYMLINK_NOFOLLOW : 0
-            _ = try times.withUnsafeBufferPointer { timesPtr in
-                try valueOrErrno(retryOnInterrupt: false) {
-                    path.withCString { utimensat(rawValue, $0, timesPtr.baseAddress!, flags) }
-                }
+        let times = ContiguousArray([_posixTimespec(access), _posixTimespec(modification)])
+        let flags = options.contains(.noFollow) ? AT_SYMLINK_NOFOLLOW : 0
+        _ = try times.withUnsafeBufferPointer { timesPtr in
+            try valueOrErrno(retryOnInterrupt: false) {
+                path.withCString { utimensat(rawValue, $0, timesPtr.baseAddress!, flags) }
             }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
     }
 
     /// Makes the file at least `offset + length` bytes long, allocating its blocks where the
@@ -583,84 +342,58 @@ struct FileDescriptor: Sendable, Hashable {
         guard offset >= 0, length > 0 else { throw WASIAbi.Errno.EINVAL }
         let (end, overflow) = offset.addingReportingOverflow(length)
         guard !overflow else { throw WASIAbi.Errno.EFBIG }
-        #if os(Linux) || os(Android)
-            let result = posix_fallocate(rawValue, off_t(offset), off_t(length))
-            // posix_fallocate returns the error number directly instead of setting errno.
-            guard result == 0 else { throw _wasiError(fromErrno: result) }
-        #elseif canImport(Darwin) || os(WASI)
-            // Darwin has no posix_fallocate, so the file is grown, which leaves the new region
-            // a hole the file system fills in as it is written.
-            var statBuffer = stat()
-            try valueOrErrno(retryOnInterrupt: false) { fstat(rawValue, &statBuffer) }
-            guard (statBuffer.st_mode & S_IFMT) == S_IFREG else { throw WASIAbi.Errno.EBADF }
-            if Int64(statBuffer.st_size) < end {
-                try valueOrErrno { ftruncate(rawValue, off_t(end)) }
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        // Darwin has no posix_fallocate, so the file is grown, which leaves the new region
+        // a hole the file system fills in as it is written.
+        var statBuffer = stat()
+        try valueOrErrno(retryOnInterrupt: false) { fstat(rawValue, &statBuffer) }
+        guard (statBuffer.st_mode & S_IFMT) == S_IFREG else { throw WASIAbi.Errno.EBADF }
+        if Int64(statBuffer.st_size) < end {
+            try valueOrErrno { ftruncate(rawValue, off_t(end)) }
+        }
     }
 
     /// Renames `path` (relative to this descriptor) to `newPath` relative
     /// to `newDir`; the C equivalent is `renameat`.
     func rename(at path: String, to newDir: FileDescriptor, at newPath: String) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString { oldCStr in
-                    newPath.withCString { newCStr in
-                        renameat(rawValue, oldCStr, newDir.rawValue, newCStr)
-                    }
+        try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString { oldCStr in
+                newPath.withCString { newCStr in
+                    renameat(rawValue, oldCStr, newDir.rawValue, newCStr)
                 }
             }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
     }
 
     /// Reads the target of a symlink relative to this directory descriptor
     /// into `buffer`; the C equivalent is `readlinkat`. Returns the number
     /// of bytes written (no NUL terminator is added).
     func readSymlink(at path: String, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
-        #if os(WASI)
-            // wasi-libc has readlinkat, but symlink reading has never been
-            // exercised for WASI hosts; keep it unsupported until it is.
-            throw WASIAbi.Errno.ENOTSUP
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            guard let base = buffer.baseAddress else { throw WASIAbi.Errno.EINVAL }
-            return try valueOrErrno(retryOnInterrupt: false) {
-                path.withCString {
-                    readlinkat(rawValue, $0, base.assumingMemoryBound(to: CChar.self), buffer.count)
-                }
+        guard let base = buffer.baseAddress else { throw WASIAbi.Errno.EINVAL }
+        return try valueOrErrno(retryOnInterrupt: false) {
+            path.withCString {
+                readlinkat(rawValue, $0, base.assumingMemoryBound(to: CChar.self), buffer.count)
             }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        }
     }
 
     // MARK: Sockets
 
     /// Accepts a connection on this listening socket; the C equivalent is `accept`.
     func acceptConnection(nonBlocking: Bool) throws -> FileDescriptor {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            let accepted = FileDescriptor(rawValue: try valueOrErrno { accept(rawValue, nil, nil) })
-            do {
-                // Darwin's accepted socket inherits the listener's status flags, Linux's does not.
-                try accepted.setStatus(nonBlocking ? .nonBlocking : [])
-                #if canImport(Darwin)
-                    // A send to a peer that has gone raises SIGPIPE unless the socket says not to.
-                    var on: CInt = 1
-                    try valueOrErrno(retryOnInterrupt: false) {
-                        setsockopt(accepted.rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
-                    }
-                #endif
-            } catch {
-                try? accepted.close()
-                throw error
+        let accepted = FileDescriptor(rawValue: try valueOrErrno { accept(rawValue, nil, nil) })
+        do {
+            // Darwin's accepted socket inherits the listener's status flags, Linux's does not.
+            try accepted.setStatus(nonBlocking ? .nonBlocking : [])
+            // A send to a peer that has gone raises SIGPIPE unless the socket says not to.
+            var on: CInt = 1
+            try valueOrErrno(retryOnInterrupt: false) {
+                setsockopt(accepted.rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
             }
-            return accepted
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        } catch {
+            try? accepted.close()
+            throw error
+        }
+        return accepted
     }
 
     /// Receives into `buffers` in order; the C equivalent is `recvmsg`. Returns the total
@@ -668,90 +401,64 @@ struct FileDescriptor: Sendable, Hashable {
     func receive(
         into buffers: [UnsafeMutableRawBufferPointer], peek: Bool, waitAll: Bool
     ) throws -> (count: Int, truncated: Bool) {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
-            var flags: CInt = 0
-            if peek { flags |= CInt(MSG_PEEK) }
-            if waitAll { flags |= CInt(MSG_WAITALL) }
-            return try iovecs.withUnsafeMutableBufferPointer { iovecs in
-                var message = msghdr()
-                message.msg_iov = iovecs.baseAddress
-                message.msg_iovlen = numericCast(iovecs.count)
-                let count = try valueOrErrno { recvmsg(rawValue, &message, flags) }
-                return (count, message.msg_flags & CInt(MSG_TRUNC) != 0)
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
+        var flags: CInt = 0
+        if peek { flags |= CInt(MSG_PEEK) }
+        if waitAll { flags |= CInt(MSG_WAITALL) }
+        return try iovecs.withUnsafeMutableBufferPointer { iovecs in
+            var message = msghdr()
+            message.msg_iov = iovecs.baseAddress
+            message.msg_iovlen = numericCast(iovecs.count)
+            let count = try valueOrErrno { recvmsg(rawValue, &message, flags) }
+            return (count, message.msg_flags & CInt(MSG_TRUNC) != 0)
+        }
     }
 
     /// Sends `buffers` in order; the C equivalent is `sendmsg`. Returns the total sent. A peer
     /// that has gone makes it fail with `EPIPE` rather than raise `SIGPIPE`.
     func send(_ buffers: [UnsafeMutableRawBufferPointer]) throws -> Int {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
-            #if canImport(Darwin)
-                // Darwin has no MSG_NOSIGNAL: the socket is set not to raise it instead.
-                var on: CInt = 1
-                try valueOrErrno(retryOnInterrupt: false) {
-                    setsockopt(rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
-                }
-                let flags: CInt = 0
-            #else
-                let flags = CInt(MSG_NOSIGNAL)
-            #endif
-            return try iovecs.withUnsafeMutableBufferPointer { iovecs in
-                var message = msghdr()
-                message.msg_iov = iovecs.baseAddress
-                message.msg_iovlen = numericCast(iovecs.count)
-                return try valueOrErrno { sendmsg(rawValue, &message, flags) }
-            }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var iovecs = buffers.map { iovec(iov_base: $0.baseAddress, iov_len: numericCast($0.count)) }
+        // Darwin has no MSG_NOSIGNAL: the socket is set not to raise it instead.
+        var on: CInt = 1
+        try valueOrErrno(retryOnInterrupt: false) {
+            setsockopt(rawValue, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<CInt>.size))
+        }
+        let flags: CInt = 0
+        return try iovecs.withUnsafeMutableBufferPointer { iovecs in
+            var message = msghdr()
+            message.msg_iov = iovecs.baseAddress
+            message.msg_iovlen = numericCast(iovecs.count)
+            return try valueOrErrno { sendmsg(rawValue, &message, flags) }
+        }
     }
 
     /// Shuts down the receiving or sending side of this socket, or both; the C equivalent is
     /// `shutdown`.
     func shutdownSocket(read: Bool, write: Bool) throws {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-            let how: CInt = read && write ? CInt(SHUT_RDWR) : read ? CInt(SHUT_RD) : CInt(SHUT_WR)
-            try valueOrErrno(retryOnInterrupt: false) { shutdown(rawValue, how) }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        let how: CInt = read && write ? CInt(SHUT_RDWR) : read ? CInt(SHUT_RD) : CInt(SHUT_WR)
+        try valueOrErrno(retryOnInterrupt: false) { shutdown(rawValue, how) }
     }
 
     // MARK: Directory enumeration
 
     struct DirectoryStream: IteratorProtocol, Sequence {
-        #if canImport(Darwin)
-            fileprivate let dirp: UnsafeMutablePointer<DIR>
-        #elseif canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            fileprivate let dirp: OpaquePointer
-        #endif
+        fileprivate let dirp: UnsafeMutablePointer<DIR>
 
         /// Closes the stream and the file descriptor it took ownership of.
         func close() {
-            #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-                _ = closedir(dirp)
-            #endif
+            _ = closedir(dirp)
         }
 
         func next() -> Result<DirectoryEntry, any Error>? {
-            #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-                // readdir returns NULL both at end-of-stream and on error;
-                // reset errno first to tell the two apart.
-                _palSetErrno(0)
-                if let entry = readdir(dirp) {
-                    return .success(DirectoryEntry(dirent: entry))
-                }
-                let errnoValue = _palErrno
-                if errnoValue == 0 { return nil }
-                return .failure(_wasiError(fromErrno: errnoValue))
-            #else
-                return nil
-            #endif
+            // readdir returns NULL both at end-of-stream and on error;
+            // reset errno first to tell the two apart.
+            _palSetErrno(0)
+            if let entry = readdir(dirp) {
+                return .success(DirectoryEntry(dirent: entry))
+            }
+            let errnoValue = _palErrno
+            if errnoValue == 0 { return nil }
+            return .failure(_wasiError(fromErrno: errnoValue))
         }
     }
 
@@ -759,14 +466,10 @@ struct FileDescriptor: Sendable, Hashable {
     /// `fdopendir`. The stream takes ownership of the descriptor, and
     /// closing the stream closes it.
     func contentsOfDirectory() throws -> DirectoryStream {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            guard let dirp = fdopendir(rawValue) else {
-                throw _wasiError(fromErrno: _palErrno)
-            }
-            return DirectoryStream(dirp: dirp)
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        guard let dirp = fdopendir(rawValue) else {
+            throw _wasiError(fromErrno: _palErrno)
+        }
+        return DirectoryStream(dirp: dirp)
     }
 }
 
@@ -774,297 +477,150 @@ struct FileDescriptor: Sendable, Hashable {
 enum PlatformScheduler {
     /// Yields execution of the calling thread; the C equivalent is `sched_yield`.
     static func yieldCurrentThread() throws {
-        #if os(Windows)
-            // sched_yield is not available on Windows; treat as a no-op.
-        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            try valueOrErrno(retryOnInterrupt: false) { sched_yield() }
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        try valueOrErrno(retryOnInterrupt: false) { sched_yield() }
     }
 }
 
 // MARK: - Platform representation conversions
 
-#if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
+private func _posixAccessFlags(_ mode: FileDescriptor.AccessMode) -> CInt {
+    switch mode {
+    case .readOnly: return O_RDONLY
+    case .writeOnly: return O_WRONLY
+    case .readWrite: return O_RDWR
+    }
+}
 
-    private func _posixAccessFlags(_ mode: FileDescriptor.AccessMode) -> CInt {
-        switch mode {
-        case .readOnly: return O_RDONLY
-        case .writeOnly: return O_WRONLY
-        case .readWrite: return O_RDWR
+private func _posixOpenFlags(_ options: FileDescriptor.OpenOptions) -> CInt {
+    var flags: CInt = 0
+    if options.contains(.append) { flags |= O_APPEND }
+    if options.contains(.nonBlocking) { flags |= O_NONBLOCK }
+    if options.contains(.noFollow) { flags |= O_NOFOLLOW }
+    if options.contains(.directory) { flags |= O_DIRECTORY }
+    if options.contains(.create) { flags |= O_CREAT }
+    if options.contains(.exclusiveCreate) { flags |= O_EXCL }
+    if options.contains(.truncate) { flags |= O_TRUNC }
+    if options.contains(.dataSync) { flags |= O_DSYNC }
+    if options.contains(.fileSync) { flags |= O_SYNC }
+    return flags
+}
+
+private func _neutralOpenOptions(posixFlags flags: CInt) -> FileDescriptor.OpenOptions {
+    var options: FileDescriptor.OpenOptions = []
+    if flags & O_APPEND != 0 { options.insert(.append) }
+    if flags & O_NONBLOCK != 0 { options.insert(.nonBlocking) }
+    if flags & O_DSYNC != 0 { options.insert(.dataSync) }
+    if flags & O_SYNC != 0 { options.insert(.fileSync) }
+    return options
+}
+
+private func _palMode(_ permissions: FileDescriptor.FilePermissions) -> mode_t {
+    mode_t(permissions.rawValue)
+}
+
+private func _seekWhence(_ whence: FileDescriptor.SeekOrigin) -> CInt {
+    switch whence {
+    case .start: return SEEK_SET
+    case .current: return SEEK_CUR
+    case .end: return SEEK_END
+    }
+}
+
+private func _posixTimespec(_ time: FileTime) -> timespec {
+    switch time.representation {
+    case .absolute(let seconds, let nanoseconds):
+        return timespec(tv_sec: time_t(seconds), tv_nsec: Int(nanoseconds))
+    case .now:
+        return timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW))
+    case .omit:
+        return timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT))
+    }
+}
+
+private func _palSetErrno(_ value: CInt) {
+    errno = value
+}
+
+extension FileDescriptor.FileType {
+    fileprivate init(mode: mode_t) {
+        switch mode & S_IFMT {
+        case S_IFDIR: self = .directory
+        case S_IFREG: self = .regular
+        case S_IFLNK: self = .symlink
+        case S_IFCHR: self = .characterDevice
+        case S_IFBLK: self = .blockDevice
+        case S_IFSOCK: self = .socket
+        default: self = .unknown
         }
     }
+}
 
-    private func _posixOpenFlags(_ options: FileDescriptor.OpenOptions) -> CInt {
-        var flags: CInt = 0
-        #if os(WASI)
-            if options.contains(.append) { flags |= CInt(WASI_PLATFORM_O_APPEND) }
-            if options.contains(.nonBlocking) { flags |= CInt(WASI_PLATFORM_O_NONBLOCK) }
-            if options.contains(.noFollow) { flags |= CInt(WASI_PLATFORM_O_NOFOLLOW) }
-            if options.contains(.directory) { flags |= CInt(WASI_PLATFORM_O_DIRECTORY) }
-            if options.contains(.create) { flags |= CInt(WASI_PLATFORM_O_CREAT) }
-            if options.contains(.exclusiveCreate) { flags |= CInt(WASI_PLATFORM_O_EXCL) }
-            if options.contains(.truncate) { flags |= CInt(WASI_PLATFORM_O_TRUNC) }
-        // The sync-mode bits have no wasi-libc mapping and are ignored.
-        #else
-            if options.contains(.append) { flags |= O_APPEND }
-            if options.contains(.nonBlocking) { flags |= O_NONBLOCK }
-            if options.contains(.noFollow) { flags |= O_NOFOLLOW }
-            if options.contains(.directory) { flags |= O_DIRECTORY }
-            if options.contains(.create) { flags |= O_CREAT }
-            if options.contains(.exclusiveCreate) { flags |= O_EXCL }
-            if options.contains(.truncate) { flags |= O_TRUNC }
-            if options.contains(.dataSync) { flags |= O_DSYNC }
-            if options.contains(.fileSync) { flags |= O_SYNC }
-            #if os(Linux)
-                if options.contains(.readSync) { flags |= O_RSYNC }
-            #endif
-        #endif
-        return flags
+extension FileTime {
+    fileprivate init(timespec value: timespec) {
+        self.init(seconds: Int(value.tv_sec), nanoseconds: Int(value.tv_nsec))
     }
+}
 
-    private func _neutralOpenOptions(posixFlags flags: CInt) -> FileDescriptor.OpenOptions {
-        var options: FileDescriptor.OpenOptions = []
-        #if !os(WASI)
-            if flags & O_APPEND != 0 { options.insert(.append) }
-            if flags & O_NONBLOCK != 0 { options.insert(.nonBlocking) }
-            if flags & O_DSYNC != 0 { options.insert(.dataSync) }
-            if flags & O_SYNC != 0 { options.insert(.fileSync) }
-            #if os(Linux)
-                if flags & O_RSYNC != 0 { options.insert(.readSync) }
-            #endif
-        #endif
-        return options
-    }
-
-    private func _palMode(_ permissions: FileDescriptor.FilePermissions) -> mode_t {
-        mode_t(permissions.rawValue)
-    }
-
-    private func _seekWhence(_ whence: FileDescriptor.SeekOrigin) -> CInt {
-        switch whence {
-        case .start: return SEEK_SET
-        case .current: return SEEK_CUR
-        case .end: return SEEK_END
-        }
-    }
-
-    private func _posixTimespec(_ time: FileTime) -> timespec {
-        switch time.representation {
-        case .absolute(let seconds, let nanoseconds):
-            return timespec(tv_sec: time_t(seconds), tv_nsec: Int(nanoseconds))
-        case .now:
-            return timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW))
-        case .omit:
-            return timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT))
-        }
-    }
-
-    private func _palSetErrno(_ value: CInt) {
-        errno = value
-    }
-
-    extension FileDescriptor.FileType {
-        fileprivate init(mode: mode_t) {
-            switch mode & S_IFMT {
-            case S_IFDIR: self = .directory
-            case S_IFREG: self = .regular
-            case S_IFLNK: self = .symlink
-            case S_IFCHR: self = .characterDevice
-            case S_IFBLK: self = .blockDevice
-            case S_IFSOCK: self = .socket
-            default: self = .unknown
+extension FileDescriptor.Attributes {
+    fileprivate init(stat statBuffer: stat) {
+        // Preserve the bit pattern: dev_t may be signed or unsigned
+        // depending on the platform.
+        var device: UInt64 = 0
+        withUnsafeBytes(of: statBuffer.st_dev) { bytes in
+            let copyCount = min(bytes.count, MemoryLayout<UInt64>.size)
+            withUnsafeMutableBytes(of: &device) { deviceBytes in
+                deviceBytes.prefix(copyCount).copyBytes(from: bytes.prefix(copyCount))
             }
         }
+        let accessTime = statBuffer.st_atimespec
+        let modificationTime = statBuffer.st_mtimespec
+        let creationTime = statBuffer.st_ctimespec
+        self.init(
+            device: device,
+            inode: UInt64(statBuffer.st_ino),
+            fileType: FileDescriptor.FileType(mode: statBuffer.st_mode),
+            linkCount: UInt64(statBuffer.st_nlink),
+            size: Int64(statBuffer.st_size),
+            accessTime: FileTime(timespec: accessTime),
+            modificationTime: FileTime(timespec: modificationTime),
+            creationTime: FileTime(timespec: creationTime)
+        )
     }
+}
 
-    extension FileTime {
-        fileprivate init(timespec value: timespec) {
-            self.init(seconds: Int(value.tv_sec), nanoseconds: Int(value.tv_nsec))
-        }
-    }
-
-    extension FileDescriptor.Attributes {
-        fileprivate init(stat statBuffer: stat) {
-            // Preserve the bit pattern: dev_t may be signed or unsigned
-            // depending on the platform.
-            var device: UInt64 = 0
-            withUnsafeBytes(of: statBuffer.st_dev) { bytes in
-                let copyCount = min(bytes.count, MemoryLayout<UInt64>.size)
-                withUnsafeMutableBytes(of: &device) { deviceBytes in
-                    deviceBytes.prefix(copyCount).copyBytes(from: bytes.prefix(copyCount))
-                }
+extension FileDescriptor.DirectoryEntry {
+    fileprivate init(dirent entry: UnsafeMutablePointer<dirent>) {
+        let name = withUnsafePointer(to: &entry.pointee.d_name) { dName in
+            dName.withMemoryRebound(to: UInt8.self, capacity: MemoryLayout.size(ofValue: dName)) {
+                String(cString: $0)
             }
-            #if canImport(Darwin)
-                let accessTime = statBuffer.st_atimespec
-                let modificationTime = statBuffer.st_mtimespec
-                let creationTime = statBuffer.st_ctimespec
-            #else
-                let accessTime = statBuffer.st_atim
-                let modificationTime = statBuffer.st_mtim
-                let creationTime = statBuffer.st_ctim
-            #endif
-            self.init(
-                device: device,
-                inode: UInt64(statBuffer.st_ino),
-                fileType: FileDescriptor.FileType(mode: statBuffer.st_mode),
-                linkCount: UInt64(statBuffer.st_nlink),
-                size: Int64(statBuffer.st_size),
-                accessTime: FileTime(timespec: accessTime),
-                modificationTime: FileTime(timespec: modificationTime),
-                creationTime: FileTime(timespec: creationTime)
-            )
         }
-    }
-
-    extension FileDescriptor.DirectoryEntry {
-        fileprivate init(dirent entry: UnsafeMutablePointer<dirent>) {
-            #if os(WASI)
-                // ClangImporter can't handle `char d_name[]`, but it's
-                // right after `unsigned char d_type`.
-                let name = withUnsafePointer(to: &entry.pointee.d_type) { dType in
-                    (dType + 1).withMemoryRebound(to: UInt8.self, capacity: 1) {
-                        String(cString: $0)
-                    }
-                }
-                let fileType: FileDescriptor.FileType
-                switch CInt(entry.pointee.d_type) {
-                case CInt(WASI_PLATFORM_DT_DIR): fileType = .directory
-                case CInt(WASI_PLATFORM_DT_REG): fileType = .regular
-                case CInt(WASI_PLATFORM_DT_LNK): fileType = .symlink
-                case CInt(WASI_PLATFORM_DT_CHR): fileType = .characterDevice
-                case CInt(WASI_PLATFORM_DT_BLK): fileType = .blockDevice
-                default: fileType = .unknown
-                }
-            #else
-                let name = withUnsafePointer(to: &entry.pointee.d_name) { dName in
-                    dName.withMemoryRebound(to: UInt8.self, capacity: MemoryLayout.size(ofValue: dName)) {
-                        String(cString: $0)
-                    }
-                }
-                let fileType: FileDescriptor.FileType
-                switch CInt(entry.pointee.d_type) {
-                case CInt(DT_DIR): fileType = .directory
-                case CInt(DT_REG): fileType = .regular
-                case CInt(DT_LNK): fileType = .symlink
-                case CInt(DT_CHR): fileType = .characterDevice
-                case CInt(DT_BLK): fileType = .blockDevice
-                case CInt(DT_SOCK): fileType = .socket
-                default: fileType = .unknown
-                }
-            #endif
-            self.init(name: name, fileType: fileType)
+        let fileType: FileDescriptor.FileType
+        switch CInt(entry.pointee.d_type) {
+        case CInt(DT_DIR): fileType = .directory
+        case CInt(DT_REG): fileType = .regular
+        case CInt(DT_LNK): fileType = .symlink
+        case CInt(DT_CHR): fileType = .characterDevice
+        case CInt(DT_BLK): fileType = .blockDevice
+        case CInt(DT_SOCK): fileType = .socket
+        default: fileType = .unknown
         }
+        self.init(name: name, fileType: fileType)
     }
+}
 
-    // Unshadowed libc entry points: inside `FileDescriptor` methods,
-    // unqualified `open`/`read`/`write`/`close` would resolve to the methods
-    // themselves.
-    private func _pal_open(_ path: UnsafePointer<CChar>, _ oflag: CInt, _ mode: mode_t) -> CInt {
-        open(path, oflag, mode)
-    }
-    private func _pal_read(_ fd: CInt, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
-        read(fd, buffer, count)
-    }
-    private func _pal_write(_ fd: CInt, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
-        write(fd, buffer, count)
-    }
-    private func _pal_close(_ fd: CInt) -> CInt {
-        close(fd)
-    }
-
-#endif
-
-#if os(Windows)
-    private func _windowsAccessFlags(_ mode: FileDescriptor.AccessMode) -> CInt {
-        switch mode {
-        case .readOnly: return _O_RDONLY
-        case .writeOnly: return _O_WRONLY
-        case .readWrite: return _O_RDWR
-        }
-    }
-
-    private func _seekWhence(_ whence: FileDescriptor.SeekOrigin) -> CInt {
-        switch whence {
-        case .start: return SEEK_SET
-        case .current: return SEEK_CUR
-        case .end: return SEEK_END
-        }
-    }
-
-    private func _withOptionalPointer<T, R>(to value: inout T?, _ body: (UnsafePointer<T>?) -> R) -> R {
-        if value != nil {
-            return withUnsafePointer(to: &value!) { body($0) }
-        }
-        return body(nil)
-    }
-    // FILETIME <-> canonical FileTime conversions. FILETIME is 100ns
-    // intervals since 1601-01-01; the offset to the Unix epoch is
-    // 11_644_473_600 seconds.
-    private let _windowsUnixEpochIntervals: Int64 = 11_644_473_600 * 10_000_000
-
-    extension FileTime {
-        init(windowsFILETIME fileTime: FILETIME) {
-            let intervals = (Int64(fileTime.dwHighDateTime) << 32) | Int64(fileTime.dwLowDateTime)
-            // Clamp times outside the representable Unix range instead of
-            // trapping: zero-initialized FILETIMEs (e.g. on pipe handles
-            // reported by GetFileInformationByHandle) predate the Unix epoch.
-            let clampedIntervals = Swift.max(0, intervals - _windowsUnixEpochIntervals)
-            let (nanoseconds, overflow) = clampedIntervals.multipliedReportingOverflow(by: 100)
-            let unixNanoseconds = overflow ? Int64.max : nanoseconds
-            self.init(
-                seconds: Int(unixNanoseconds / 1_000_000_000),
-                nanoseconds: Int(unixNanoseconds % 1_000_000_000)
-            )
-        }
-    }
-
-    /// Converts to a `FILETIME` for `SetFileTime`: nil for `omit`, the
-    /// current system time for `now`.
-    func _windowsFILETIME(from time: FileTime) throws -> FILETIME? {
-        switch time.representation {
-        case .omit:
-            return nil
-        case .now:
-            var now = FILETIME()
-            GetSystemTimeAsFileTime(&now)
-            return now
-        case .absolute(let seconds, let nanoseconds):
-            // Seconds and nanoseconds come from a guest timestamp, so this math must not trap:
-            // 100 ns intervals of the seconds alone, then of the remainder.
-            let (secondIntervals, overflow) = seconds.multipliedReportingOverflow(by: 10_000_000)
-            let (sinceEpoch, sumOverflow) = secondIntervals.addingReportingOverflow(nanoseconds / 100)
-            let (intervals, epochOverflow) = sinceEpoch.addingReportingOverflow(_windowsUnixEpochIntervals)
-            guard !overflow, !sumOverflow, !epochOverflow else { throw WASIAbi.Errno.EINVAL }
-            return FILETIME(
-                dwLowDateTime: DWORD(UInt64(bitPattern: intervals) & 0xFFFF_FFFF),
-                dwHighDateTime: DWORD(UInt64(bitPattern: intervals) >> 32)
-            )
-        }
-    }
-
-    extension FileDescriptor.Attributes {
-        init(windowsFileInformation info: BY_HANDLE_FILE_INFORMATION) {
-            let fileType: FileDescriptor.FileType
-            if info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                fileType = .symlink
-            } else if info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_DIRECTORY) != 0 {
-                fileType = .directory
-            } else {
-                fileType = .regular
-            }
-            self.init(
-                device: UInt64(info.dwVolumeSerialNumber),
-                inode: UInt64(info.nFileIndexHigh) << 32 | UInt64(info.nFileIndexLow),
-                fileType: fileType,
-                linkCount: UInt64(info.nNumberOfLinks),
-                size: Int64(info.nFileSizeHigh) << 32 | Int64(info.nFileSizeLow),
-                accessTime: FileTime(windowsFILETIME: info.ftLastAccessTime),
-                modificationTime: FileTime(windowsFILETIME: info.ftLastWriteTime),
-                creationTime: FileTime(windowsFILETIME: info.ftCreationTime)
-            )
-        }
-    }
-
-#endif
+// Unshadowed libc entry points: inside `FileDescriptor` methods,
+// unqualified `open`/`read`/`write`/`close` would resolve to the methods
+// themselves.
+private func _pal_open(_ path: UnsafePointer<CChar>, _ oflag: CInt, _ mode: mode_t) -> CInt {
+    open(path, oflag, mode)
+}
+private func _pal_read(_ fd: CInt, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
+    read(fd, buffer, count)
+}
+private func _pal_write(_ fd: CInt, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
+    write(fd, buffer, count)
+}
+private func _pal_close(_ fd: CInt) -> CInt {
+    close(fd)
+}

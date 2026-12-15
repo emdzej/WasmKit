@@ -84,4 +84,3 @@ The request is advisory. The engine falls back to `.software` when `mprotect` is
 
 - Using `mprotect` to remove interpreter bounds checks in the current VM
 - Supporting the same reservation strategy for `memory64`
-- Implementing a Windows-specific equivalent of the current POSIX-based approach yet

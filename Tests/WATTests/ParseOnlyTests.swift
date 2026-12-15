@@ -7,27 +7,19 @@ import WasmParser
 @Suite
 struct ParseOnlyTests {
     private static func simdWastFiles() throws -> [URL] {
-        #if os(Android)
-            return []
-        #else
-            return try FileManager.default.contentsOfDirectory(
-                at: Spectest.testsuitePath,
-                includingPropertiesForKeys: nil
-            ).filter { url in
-                url.pathExtension == "wast" && url.lastPathComponent.starts(with: "simd_")
-                    && !UnsupportedSpectests.affectedFiles.contains(url.lastPathComponent)
-            }
-        #endif
+        return try FileManager.default.contentsOfDirectory(
+            at: Spectest.testsuitePath,
+            includingPropertiesForKeys: nil
+        ).filter { url in
+            url.pathExtension == "wast" && url.lastPathComponent.starts(with: "simd_")
+                && !UnsupportedSpectests.affectedFiles.contains(url.lastPathComponent)
+        }
     }
 
     /// Files at the top level of the testsuite with directives WasmKit cannot run yet. The spec
     /// tests skip those directives, so this decodes their modules instead.
     private static var unsupportedWastFiles: [URL] {
-        #if os(Android)
-            return []
-        #else
-            return UnsupportedSpectests.affectedFiles.filter { !$0.contains("/") }.map(Spectest.path)
-        #endif
+        return UnsupportedSpectests.affectedFiles.filter { !$0.contains("/") }.map(Spectest.path)
     }
 
     private func parseAllModulesInWast(_ source: String, features: WasmFeatureSet, skip: [Int: String] = [:]) throws {

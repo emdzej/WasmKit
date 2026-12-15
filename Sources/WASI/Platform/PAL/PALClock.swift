@@ -1,18 +1,7 @@
 // System clocks for the WASI platform layer, wrapping `clock_gettime`.
 // Windows clocks use QueryPerformanceCounter/GetSystemTimePreciseAsFileTime
 // directly in `PALSystemClocks.swift` and don't go through this wrapper.
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif canImport(Android)
-    import Android
-#elseif os(WASI)
-    import CWASIPlatform
-    import WASILibc
-#endif
+import Darwin
 
 /// A system clock in canonical form; each case maps to the platform's
 /// nearest `clockid_t` (or fails with `notSupported` where none exists).
@@ -33,53 +22,25 @@ enum PlatformClock {
     case threadCPUTime
 
     func currentTime() throws -> FileTime {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            var timeSpec = timespec()
-            try valueOrErrno(retryOnInterrupt: false) { clock_gettime(_clockID(), &timeSpec) }
-            return FileTime(seconds: Int(timeSpec.tv_sec), nanoseconds: Int(timeSpec.tv_nsec))
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var timeSpec = timespec()
+        try valueOrErrno(retryOnInterrupt: false) { clock_gettime(_clockID(), &timeSpec) }
+        return FileTime(seconds: Int(timeSpec.tv_sec), nanoseconds: Int(timeSpec.tv_nsec))
     }
 
     func resolution() throws -> FileTime {
-        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-            var timeSpec = timespec()
-            try valueOrErrno(retryOnInterrupt: false) { clock_getres(_clockID(), &timeSpec) }
-            return FileTime(seconds: Int(timeSpec.tv_sec), nanoseconds: Int(timeSpec.tv_nsec))
-        #else
-            throw WASIAbi.Errno.ENOTSUP
-        #endif
+        var timeSpec = timespec()
+        try valueOrErrno(retryOnInterrupt: false) { clock_getres(_clockID(), &timeSpec) }
+        return FileTime(seconds: Int(timeSpec.tv_sec), nanoseconds: Int(timeSpec.tv_nsec))
     }
 
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || os(WASI)
-        private func _clockID() -> clockid_t {
-            #if os(WASI)
-                switch self {
-                // `WASIImplementation` refuses the CPU-time clocks here before asking for them.
-                case .monotonic, .rawUptime, .uptime, .processCPUTime, .threadCPUTime:
-                    return wasi_platform_monotonic_clockid()
-                case .realtime: return wasi_platform_realtime_clockid()
-                }
-            #elseif canImport(Darwin)
-                switch self {
-                case .monotonic: return CLOCK_MONOTONIC
-                case .realtime: return CLOCK_REALTIME
-                case .rawUptime: return CLOCK_UPTIME_RAW
-                case .uptime: return CLOCK_UPTIME_RAW
-                case .processCPUTime: return CLOCK_PROCESS_CPUTIME_ID
-                case .threadCPUTime: return CLOCK_THREAD_CPUTIME_ID
-                }
-            #else
-                switch self {
-                case .monotonic: return CLOCK_MONOTONIC
-                case .realtime: return CLOCK_REALTIME
-                case .rawUptime: return CLOCK_MONOTONIC_RAW
-                case .uptime: return CLOCK_MONOTONIC
-                case .processCPUTime: return CLOCK_PROCESS_CPUTIME_ID
-                case .threadCPUTime: return CLOCK_THREAD_CPUTIME_ID
-                }
-            #endif
+    private func _clockID() -> clockid_t {
+        switch self {
+        case .monotonic: return CLOCK_MONOTONIC
+        case .realtime: return CLOCK_REALTIME
+        case .rawUptime: return CLOCK_UPTIME_RAW
+        case .uptime: return CLOCK_UPTIME_RAW
+        case .processCPUTime: return CLOCK_PROCESS_CPUTIME_ID
+        case .threadCPUTime: return CLOCK_THREAD_CPUTIME_ID
         }
-    #endif
+    }
 }

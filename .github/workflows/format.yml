@@ -4,18 +4,17 @@ on:
 
 jobs:
   format:
-    runs-on: ubuntu-latest
+    runs-on: macos-26
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
-    container:
-      image: swift:6.3-noble
     steps:
       - uses: actions/checkout@v6
-      - run: apt-get update && apt-get install -y python3 && ./Utilities/format.py
+      - name: Select Xcode version
+        run: sudo xcode-select -switch /Applications/Xcode_26.5.app
+      - run: ./Utilities/format.py
       - name: Check for formatting changes
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code || {
             echo "::error::The formatting changed some files. Please run \`./Utilities/format.py\` and commit the changes."
             exit 1

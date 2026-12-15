@@ -1,8 +1,6 @@
 // The profiler writes its trace to a file, so it requires the FileSystem trait.
 #if FileSystem
-    #if canImport(Darwin)
-        import Darwin
-    #endif
+    import Darwin
 
     /// A simple time-profiler for guest process to emit `chrome://tracing` format
     /// This profiler works only when WasmKit is built with debug configuration (`swift build -c debug`)
@@ -26,35 +24,18 @@
         private var output: (_ line: String) -> Void
         private var hasFirstEvent: Bool = false
 
-        #if canImport(Darwin)
-            // ContinuousClock requires a macOS 13+ deployment target, which builds
-            // outside SwiftPM (e.g. the CMake toolchain build) don't guarantee, so
-            // use the always-available raw-monotonic clock on Darwin.
-            private typealias Instant = UInt64
+        // ContinuousClock requires a macOS 13+ deployment target, which builds
+        // outside SwiftPM (e.g. the CMake toolchain build) don't guarantee, so
+        // use the always-available raw-monotonic clock on Darwin.
+        private typealias Instant = UInt64
 
-            private static func getTimestamp() -> UInt64 {
-                clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000
-            }
+        private static func getTimestamp() -> UInt64 {
+            clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000
+        }
 
-            private func getDurationSinceStart() -> Int {
-                Int(Self.getTimestamp() - startTime)
-            }
-
-        #else
-
-            private typealias Instant = ContinuousClock.Instant
-
-            private static func getTimestamp() -> Instant {
-                ContinuousClock.now
-            }
-
-            private func getDurationSinceStart() -> Int {
-                let duration = self.startTime.duration(to: .now)
-                let (seconds, attoseconds) = duration.components
-                // Convert to microseconds
-                return Int(seconds * 1_000_000 + attoseconds / 1_000_000_000_000)
-            }
-        #endif
+        private func getDurationSinceStart() -> Int {
+            Int(Self.getTimestamp() - startTime)
+        }
 
         private let startTime: Instant
 

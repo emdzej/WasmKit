@@ -46,19 +46,7 @@ extension RandomBufferGenerator where Self: RandomNumberGenerator {
 extension SystemRandomNumberGenerator: RandomBufferGenerator {
     public mutating func fill(buffer: UnsafeMutableBufferPointer<UInt8>) throws {
         guard let baseAddress = buffer.baseAddress else { return }
-        #if $Embedded
-            // Bare-metal targets have no `swift_stdlib_random`, and
-            // `SystemRandomNumberGenerator.next()` bottoms out in the same
-            // symbol, so there is nothing to fall back to. Refuse rather than
-            // hand a guest predictable bytes it believes are random: the guest
-            // gets `ENOSYS` from `random_get`.
-            //
-            // Supply a generator backed by the SoC's hardware RNG via
-            // `WASIBridgeToHost.init` to give guests randomness.
-            throw WASIAbi.Errno.ENOSYS
-        #else
-            // Directly call underlying C function of SystemRandomNumberGenerator
-            swift_stdlib_random(baseAddress, Int(buffer.count))
-        #endif
+        // Directly call underlying C function of SystemRandomNumberGenerator
+        swift_stdlib_random(baseAddress, Int(buffer.count))
     }
 }

@@ -7,11 +7,9 @@ import WasmTypes
 
 #if os(macOS)
     import Darwin
-#elseif os(Linux)
-    import Glibc
 #endif
 
-#if os(macOS) || os(Linux)
+#if os(macOS)
     private func currentOpenFileDescriptorCount() throws -> Int {
         #if os(macOS)
             let fdDirectory = "/dev/fd"
@@ -52,37 +50,56 @@ import WasmTypes
 
 @Suite
 struct WASITests {
-    #if !os(Windows)
-        @Test
-        func pathOpen() throws {
-            let t = try TestSupport.TemporaryDirectory()
+    @Test
+    func pathOpen() throws {
+        let t = try TestSupport.TemporaryDirectory()
 
-            try t.createDir(at: "External")
-            try t.createDir(at: "External/secret-dir-b")
-            try t.createFile(at: "External/secret-a.txt", contents: "Secret A")
-            try t.createFile(at: "External/secret-dir-b/secret-c.txt", contents: "Secret C")
-            try t.createDir(at: "Sandbox")
-            try t.createFile(at: "Sandbox/hello.txt", contents: "Hello")
-            try t.createSymlink(at: "Sandbox/link-hello.txt", to: "hello.txt")
-            try t.createDir(at: "Sandbox/world.dir")
-            try t.createSymlink(at: "Sandbox/link-world.dir", to: "world.dir")
-            try t.createSymlink(at: "Sandbox/link-external-secret-a.txt", to: "../External/secret-a.txt")
-            try t.createSymlink(at: "Sandbox/link-secret-dir-b", to: "../External/secret-dir-b")
-            try t.createSymlink(at: "Sandbox/link-updown-hello.txt", to: "../Sandbox/link-updown-hello.txt")
-            try t.createSymlink(at: "Sandbox/link-external-non-existent.txt", to: "../External/non-existent.txt")
-            try t.createSymlink(at: "Sandbox/link-root", to: "/")
-            try t.createSymlink(at: "Sandbox/link-loop.txt", to: "link-loop.txt")
+        try t.createDir(at: "External")
+        try t.createDir(at: "External/secret-dir-b")
+        try t.createFile(at: "External/secret-a.txt", contents: "Secret A")
+        try t.createFile(at: "External/secret-dir-b/secret-c.txt", contents: "Secret C")
+        try t.createDir(at: "Sandbox")
+        try t.createFile(at: "Sandbox/hello.txt", contents: "Hello")
+        try t.createSymlink(at: "Sandbox/link-hello.txt", to: "hello.txt")
+        try t.createDir(at: "Sandbox/world.dir")
+        try t.createSymlink(at: "Sandbox/link-world.dir", to: "world.dir")
+        try t.createSymlink(at: "Sandbox/link-external-secret-a.txt", to: "../External/secret-a.txt")
+        try t.createSymlink(at: "Sandbox/link-secret-dir-b", to: "../External/secret-dir-b")
+        try t.createSymlink(at: "Sandbox/link-updown-hello.txt", to: "../Sandbox/link-updown-hello.txt")
+        try t.createSymlink(at: "Sandbox/link-external-non-existent.txt", to: "../External/non-existent.txt")
+        try t.createSymlink(at: "Sandbox/link-root", to: "/")
+        try t.createSymlink(at: "Sandbox/link-loop.txt", to: "link-loop.txt")
 
-            let wasi = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([
-                    .init(guestPath: "/Sandbox", hostPath: t.url.appendingPathComponent("Sandbox").path)
-                ])
-            )
-            try wasi.runAndClose { wasi in
-                let mntFd: WASIAbi.Fd = 3
+        let wasi = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([
+                .init(guestPath: "/Sandbox", hostPath: t.url.appendingPathComponent("Sandbox").path)
+            ])
+        )
+        try wasi.runAndClose { wasi in
+            let mntFd: WASIAbi.Fd = 3
 
-                func assertResolve(_ path: String, followSymlink: Bool, directory: Bool = false) throws {
-                    let fd = try wasi.underlying.path_open(
+            func assertResolve(_ path: String, followSymlink: Bool, directory: Bool = false) throws {
+                let fd = try wasi.underlying.path_open(
+                    dirFd: mntFd,
+                    dirFlags: followSymlink ? [.SYMLINK_FOLLOW] : [],
+                    path: path,
+                    oflags: directory ? [.DIRECTORY] : [],
+                    fsRightsBase: .DIRECTORY_BASE_RIGHTS,
+                    fsRightsInheriting: .DIRECTORY_INHERITING_RIGHTS,
+                    fdflags: []
+                )
+                try wasi.underlying.fd_close(fd: fd)
+            }
+
+            func assertNotResolve(
+                _ path: String,
+                followSymlink: Bool,
+                directory: Bool = false,
+                sourceLocation: SourceLocation = #_sourceLocation,
+                _ checkError: ((WASIAbi.Errno) throws -> Void)?
+            ) throws {
+                do {
+                    _ = try wasi.underlying.path_open(
                         dirFd: mntFd,
                         dirFlags: followSymlink ? [.SYMLINK_FOLLOW] : [],
                         path: path,
@@ -91,103 +108,82 @@ struct WASITests {
                         fsRightsInheriting: .DIRECTORY_INHERITING_RIGHTS,
                         fdflags: []
                     )
-                    try wasi.underlying.fd_close(fd: fd)
-                }
-
-                func assertNotResolve(
-                    _ path: String,
-                    followSymlink: Bool,
-                    directory: Bool = false,
-                    sourceLocation: SourceLocation = #_sourceLocation,
-                    _ checkError: ((WASIAbi.Errno) throws -> Void)?
-                ) throws {
-                    do {
-                        _ = try wasi.underlying.path_open(
-                            dirFd: mntFd,
-                            dirFlags: followSymlink ? [.SYMLINK_FOLLOW] : [],
-                            path: path,
-                            oflags: directory ? [.DIRECTORY] : [],
-                            fsRightsBase: .DIRECTORY_BASE_RIGHTS,
-                            fsRightsInheriting: .DIRECTORY_INHERITING_RIGHTS,
-                            fdflags: []
-                        )
-                        #expect((false), "Expected not to be able to open \(path)", sourceLocation: sourceLocation)
-                    } catch {
-                        guard let error = error as? WASIAbi.Errno else {
-                            #expect((false), "Expected WASIAbi.Errno error but got \(error)", sourceLocation: sourceLocation)
-                            return
-                        }
-                        try checkError?(error)
+                    #expect((false), "Expected not to be able to open \(path)", sourceLocation: sourceLocation)
+                } catch {
+                    guard let error = error as? WASIAbi.Errno else {
+                        #expect((false), "Expected WASIAbi.Errno error but got \(error)", sourceLocation: sourceLocation)
+                        return
                     }
-                }
-
-                try assertNotResolve("non-existent.txt", followSymlink: false) { error in
-                    #expect(error == .ENOENT)
-                }
-
-                try assertResolve("link-hello.txt", followSymlink: true)
-                try assertNotResolve("link-hello.txt", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-                try assertNotResolve("link-hello.txt", followSymlink: true, directory: true) { error in
-                    #expect(error == .ENOTDIR)
-                }
-
-                try assertNotResolve("link-hello.txt/", followSymlink: true) { error in
-                    #expect(error == .ENOTDIR)
-                }
-
-                try assertResolve("link-world.dir", followSymlink: true)
-                try assertNotResolve("link-world.dir", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-
-                try assertNotResolve("link-external-secret-a.txt", followSymlink: true) { error in
-                    #expect(error == .EPERM)
-                }
-                try assertNotResolve("link-external-secret-a.txt", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-
-                try assertNotResolve("link-external-non-existent.txt", followSymlink: true) { error in
-                    #expect(error == .EPERM)
-                }
-                try assertNotResolve("link-external-non-existent.txt", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-
-                try assertNotResolve("link-updown-hello.txt", followSymlink: true) { error in
-                    #expect(error == .EPERM)
-                }
-                try assertNotResolve("link-updown-hello.txt", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-
-                try assertNotResolve("link-secret-dir-b/secret-c.txt", followSymlink: true) { error in
-                    #expect(error == .EPERM)
-                }
-                // Lookup flags only govern the final component, so the intermediate link is
-                // still followed, and refused for leaving the sandbox.
-                try assertNotResolve("link-secret-dir-b/secret-c.txt", followSymlink: false) { error in
-                    #expect(error == .EPERM)
-                }
-
-                try assertNotResolve("link-root", followSymlink: true) { error in
-                    #expect(error == .EPERM)
-                }
-                try assertNotResolve("link-root", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-
-                try assertNotResolve("link-loop.txt", followSymlink: false) { error in
-                    #expect(error == .ELOOP)
-                }
-                try assertNotResolve("link-loop.txt", followSymlink: true) { error in
-                    #expect(error == .ELOOP)
+                    try checkError?(error)
                 }
             }
+
+            try assertNotResolve("non-existent.txt", followSymlink: false) { error in
+                #expect(error == .ENOENT)
+            }
+
+            try assertResolve("link-hello.txt", followSymlink: true)
+            try assertNotResolve("link-hello.txt", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+            try assertNotResolve("link-hello.txt", followSymlink: true, directory: true) { error in
+                #expect(error == .ENOTDIR)
+            }
+
+            try assertNotResolve("link-hello.txt/", followSymlink: true) { error in
+                #expect(error == .ENOTDIR)
+            }
+
+            try assertResolve("link-world.dir", followSymlink: true)
+            try assertNotResolve("link-world.dir", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+
+            try assertNotResolve("link-external-secret-a.txt", followSymlink: true) { error in
+                #expect(error == .EPERM)
+            }
+            try assertNotResolve("link-external-secret-a.txt", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+
+            try assertNotResolve("link-external-non-existent.txt", followSymlink: true) { error in
+                #expect(error == .EPERM)
+            }
+            try assertNotResolve("link-external-non-existent.txt", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+
+            try assertNotResolve("link-updown-hello.txt", followSymlink: true) { error in
+                #expect(error == .EPERM)
+            }
+            try assertNotResolve("link-updown-hello.txt", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+
+            try assertNotResolve("link-secret-dir-b/secret-c.txt", followSymlink: true) { error in
+                #expect(error == .EPERM)
+            }
+            // Lookup flags only govern the final component, so the intermediate link is
+            // still followed, and refused for leaving the sandbox.
+            try assertNotResolve("link-secret-dir-b/secret-c.txt", followSymlink: false) { error in
+                #expect(error == .EPERM)
+            }
+
+            try assertNotResolve("link-root", followSymlink: true) { error in
+                #expect(error == .EPERM)
+            }
+            try assertNotResolve("link-root", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+
+            try assertNotResolve("link-loop.txt", followSymlink: false) { error in
+                #expect(error == .ELOOP)
+            }
+            try assertNotResolve("link-loop.txt", followSymlink: true) { error in
+                #expect(error == .ELOOP)
+            }
         }
-    #endif
+    }
 
     @Test
     func memoryFileSystem() throws {
@@ -443,17 +439,15 @@ struct WASITests {
         #expect(try WASIAbi.Event.readFromGuest(&pointer, in: memory) == event)
         #expect(pointer.offset == finalOffset)
 
-        #if !os(Windows)
-            let elapsed = try ContinuousClock().measure {
-                let clockPointer = UnsafeGuestBufferPointer<WASIAbi.Subscription>(baseAddress: .init(offset: clockOffset), count: 1)
-                let bridge = try WASIBridgeToHost()
-                try bridge.runAndClose { _ in
-                    let result = try bridge.underlying.poll_oneoff(subscriptions: clockPointer, events: .init(baseAddress: .init(offset: finalOffset), count: 1), memory: memory)
-                    #expect(result == 1)
-                }
+        let elapsed = try ContinuousClock().measure {
+            let clockPointer = UnsafeGuestBufferPointer<WASIAbi.Subscription>(baseAddress: .init(offset: clockOffset), count: 1)
+            let bridge = try WASIBridgeToHost()
+            try bridge.runAndClose { _ in
+                let result = try bridge.underlying.poll_oneoff(subscriptions: clockPointer, events: .init(baseAddress: .init(offset: finalOffset), count: 1), memory: memory)
+                #expect(result == 1)
             }
-            #expect(elapsed > Duration.nanoseconds(timeout))
-        #endif
+        }
+        #expect(elapsed > Duration.nanoseconds(timeout))
     }
 
     @Test
@@ -558,80 +552,76 @@ struct WASITests {
 
     @Test
     func memoryFileSystemWithFileDescriptor() throws {
-        #if !os(WASI)
-            let tempDir = try TestSupport.TemporaryDirectory()
-            try tempDir.createFile(at: "source.txt", contents: "File descriptor content")
+        let tempDir = try TestSupport.TemporaryDirectory()
+        try tempDir.createFile(at: "source.txt", contents: "File descriptor content")
 
-            let fd = try tempDir.openFile(at: "source.txt", .readOnly)
-            defer {
-                try? fd.close()
-            }
+        let fd = try tempDir.openFile(at: "source.txt", .readOnly)
+        defer {
+            try? fd.close()
+        }
 
-            let fs = try MemoryFileSystem()
-            try fs.ensureDirectory(at: "/")
-            try fs.addFile(at: "/mounted.txt", handle: fd.fileDescriptor)
+        let fs = try MemoryFileSystem()
+        try fs.ensureDirectory(at: "/")
+        try fs.addFile(at: "/mounted.txt", handle: fd.fileDescriptor)
 
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .memory(fs).withPreopens([
-                    .init(guestPath: "/", hostPath: "/")
-                ])
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .memory(fs).withPreopens([
+                .init(guestPath: "/", hostPath: "/")
+            ])
+        )
+        try bridge.runAndClose { _ in
+            let wasi = bridge.underlying
+            let rootFd: WASIAbi.Fd = 3
+
+            let openedFd = try wasi.path_open(
+                dirFd: rootFd,
+                dirFlags: [],
+                path: "mounted.txt",
+                oflags: [],
+                fsRightsBase: [.FD_READ],
+                fsRightsInheriting: [],
+                fdflags: []
             )
-            try bridge.runAndClose { _ in
-                let wasi = bridge.underlying
-                let rootFd: WASIAbi.Fd = 3
 
-                let openedFd = try wasi.path_open(
-                    dirFd: rootFd,
-                    dirFlags: [],
-                    path: "mounted.txt",
-                    oflags: [],
-                    fsRightsBase: [.FD_READ],
-                    fsRightsInheriting: [],
-                    fdflags: []
-                )
+            let stat = try wasi.fd_filestat_get(fd: openedFd)
+            #expect(stat.filetype == .REGULAR_FILE)
+            #expect(stat.size == 23)
 
-                let stat = try wasi.fd_filestat_get(fd: openedFd)
-                #expect(stat.filetype == .REGULAR_FILE)
-                #expect(stat.size == 23)
-
-                try wasi.fd_close(fd: openedFd)
-            }
-        #endif
+            try wasi.fd_close(fd: openedFd)
+        }
     }
 
     @Test
     func unifiedBridgeWithHostFileSystem() throws {
-        #if !os(Windows)
-            let tempDir = try TestSupport.TemporaryDirectory()
-            try tempDir.createFile(at: "host.txt", contents: "Host content")
+        let tempDir = try TestSupport.TemporaryDirectory()
+        try tempDir.createFile(at: "host.txt", contents: "Host content")
 
-            // Using default host filesystem
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([
-                    .init(guestPath: "/sandbox", hostPath: tempDir.url.path)
-                ])
+        // Using default host filesystem
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([
+                .init(guestPath: "/sandbox", hostPath: tempDir.url.path)
+            ])
+        )
+        try bridge.runAndClose { _ in
+            let wasi = bridge.underlying
+
+            let sandboxFd: WASIAbi.Fd = 3
+            let fd = try wasi.path_open(
+                dirFd: sandboxFd,
+                dirFlags: [],
+                path: "host.txt",
+                oflags: [],
+                fsRightsBase: [.FD_READ],
+                fsRightsInheriting: [],
+                fdflags: []
             )
-            try bridge.runAndClose { _ in
-                let wasi = bridge.underlying
 
-                let sandboxFd: WASIAbi.Fd = 3
-                let fd = try wasi.path_open(
-                    dirFd: sandboxFd,
-                    dirFlags: [],
-                    path: "host.txt",
-                    oflags: [],
-                    fsRightsBase: [.FD_READ],
-                    fsRightsInheriting: [],
-                    fdflags: []
-                )
+            let stat = try wasi.fd_filestat_get(fd: fd)
+            #expect(stat.filetype == .REGULAR_FILE)
+            #expect(stat.size == 12)
 
-                let stat = try wasi.fd_filestat_get(fd: fd)
-                #expect(stat.filetype == .REGULAR_FILE)
-                #expect(stat.size == 12)
-
-                try wasi.fd_close(fd: fd)
-            }
-        #endif
+            try wasi.fd_close(fd: fd)
+        }
     }
 
     @Test
@@ -760,27 +750,25 @@ struct WASITests {
 
     @Test
     func memoryFileSystemWithFileDescriptorReadWrite() throws {
-        #if !os(WASI) && !os(Windows)
-            let tempDir = try TestSupport.TemporaryDirectory()
-            try tempDir.createFile(at: "rw.txt", contents: "Initial")
+        let tempDir = try TestSupport.TemporaryDirectory()
+        try tempDir.createFile(at: "rw.txt", contents: "Initial")
 
-            let fd = try tempDir.openFile(at: "rw.txt", .readWrite)
-            defer {
-                try? fd.close()
-            }
+        let fd = try tempDir.openFile(at: "rw.txt", .readWrite)
+        defer {
+            try? fd.close()
+        }
 
-            let fs = try MemoryFileSystem()
-            try fs.ensureDirectory(at: "/")
-            try fs.addFile(at: "/handle.txt", handle: fd.fileDescriptor)
+        let fs = try MemoryFileSystem()
+        try fs.ensureDirectory(at: "/")
+        try fs.addFile(at: "/handle.txt", handle: fd.fileDescriptor)
 
-            let content = try fs.getFile(at: "/handle.txt")
-            guard case .handle(let retrievedFd) = content else {
-                #expect(Bool(false), "Expected handle content")
-                return
-            }
+        let content = try fs.getFile(at: "/handle.txt")
+        guard case .handle(let retrievedFd) = content else {
+            #expect(Bool(false), "Expected handle content")
+            return
+        }
 
-            #expect(retrievedFd == fd.fileDescriptor)
-        #endif
+        #expect(retrievedFd == fd.fileDescriptor)
     }
 
     @Test
@@ -1170,51 +1158,49 @@ struct WASITests {
 
     @Test
     func memoryFileSystemWithFileDescriptorWrite() throws {
-        #if !os(WASI) && !os(Windows)
-            let tempDir = try TestSupport.TemporaryDirectory()
-            try tempDir.createFile(at: "target.txt", contents: "")
+        let tempDir = try TestSupport.TemporaryDirectory()
+        try tempDir.createFile(at: "target.txt", contents: "")
 
-            let fd = try tempDir.openFile(at: "target.txt", .writeOnly)
-            defer {
-                try? fd.close()
-            }
+        let fd = try tempDir.openFile(at: "target.txt", .writeOnly)
+        defer {
+            try? fd.close()
+        }
 
-            let fs = try MemoryFileSystem()
-            try fs.ensureDirectory(at: "/")
-            try fs.addFile(at: "/handle.txt", handle: fd.fileDescriptor)
+        let fs = try MemoryFileSystem()
+        try fs.ensureDirectory(at: "/")
+        try fs.addFile(at: "/handle.txt", handle: fd.fileDescriptor)
 
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .memory(fs).withPreopens([
-                    .init(guestPath: "/", hostPath: "/")
-                ])
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .memory(fs).withPreopens([
+                .init(guestPath: "/", hostPath: "/")
+            ])
+        )
+        try bridge.runAndClose { _ in
+            let wasi = bridge.underlying
+            let rootFd: WASIAbi.Fd = 3
+
+            let openedFd = try wasi.path_open(
+                dirFd: rootFd,
+                dirFlags: [],
+                path: "handle.txt",
+                oflags: [],
+                fsRightsBase: [.FD_WRITE],
+                fsRightsInheriting: [],
+                fdflags: []
             )
-            try bridge.runAndClose { _ in
-                let wasi = bridge.underlying
-                let rootFd: WASIAbi.Fd = 3
 
-                let openedFd = try wasi.path_open(
-                    dirFd: rootFd,
-                    dirFlags: [],
-                    path: "handle.txt",
-                    oflags: [],
-                    fsRightsBase: [.FD_WRITE],
-                    fsRightsInheriting: [],
-                    fdflags: []
-                )
+            let memory = TestSupport.TestGuestMemory()
+            let writeData = Array("Via handle".utf8)
+            let iovecs = try memory.writeIOVecs([writeData])
 
-                let memory = TestSupport.TestGuestMemory()
-                let writeData = Array("Via handle".utf8)
-                let iovecs = try memory.writeIOVecs([writeData])
+            let nwritten = try wasi.fd_write(fileDescriptor: openedFd, ioVectors: iovecs, memory: memory)
+            #expect(nwritten == UInt32(writeData.count))
 
-                let nwritten = try wasi.fd_write(fileDescriptor: openedFd, ioVectors: iovecs, memory: memory)
-                #expect(nwritten == UInt32(writeData.count))
+            try wasi.fd_close(fd: openedFd)
 
-                try wasi.fd_close(fd: openedFd)
-
-                let content = try String(contentsOf: tempDir.url.appendingPathComponent("target.txt"), encoding: .utf8)
-                #expect(content == "Via handle")
-            }
-        #endif
+            let content = try String(contentsOf: tempDir.url.appendingPathComponent("target.txt"), encoding: .utf8)
+            #expect(content == "Via handle")
+        }
     }
 
     @Test
@@ -1507,106 +1493,100 @@ struct WASITests {
         }
     }
 
-    #if !os(Windows)
-        /// https://github.com/swiftwasm/WasmKit/issues/274
-        @Test
-        func readdirWithCyclicSymlink() throws {
-            let t = try TestSupport.TemporaryDirectory()
+    /// https://github.com/swiftwasm/WasmKit/issues/274
+    @Test
+    func readdirWithCyclicSymlink() throws {
+        let t = try TestSupport.TemporaryDirectory()
 
-            try t.createDir(at: "foo")
-            try t.createFile(at: "foo/a", contents: "hello")
-            try t.createSymlink(at: "foo/b", to: "b")  // cyclic symlink
+        try t.createDir(at: "foo")
+        try t.createFile(at: "foo/a", contents: "hello")
+        try t.createSymlink(at: "foo/b", to: "b")  // cyclic symlink
 
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([
-                    .init(guestPath: "/foo", hostPath: t.url.appendingPathComponent("foo").path)
-                ])
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([
+                .init(guestPath: "/foo", hostPath: t.url.appendingPathComponent("foo").path)
+            ])
+        )
+        try bridge.runAndClose { _ in
+            let wasi = bridge.underlying
+            let preopenFd: WASIAbi.Fd = 3
+
+            let memory = TestSupport.TestGuestMemory()
+            let buffer = UnsafeGuestBufferPointer<UInt8>(
+                baseAddress: UnsafeGuestPointer<UInt8>(offset: 0),
+                count: 4096
             )
-            try bridge.runAndClose { _ in
-                let wasi = bridge.underlying
-                let preopenFd: WASIAbi.Fd = 3
 
-                let memory = TestSupport.TestGuestMemory()
-                let buffer = UnsafeGuestBufferPointer<UInt8>(
-                    baseAddress: UnsafeGuestPointer<UInt8>(offset: 0),
-                    count: 4096
-                )
-
-                // Without the noFollow fix, this throws ELOOP due to the cyclic symlink
-                let nwritten = try wasi.fd_readdir(fd: preopenFd, buffer: buffer, cookie: 0, memory: memory)
-                #expect(nwritten > 0)
-            }
+            // Without the noFollow fix, this throws ELOOP due to the cyclic symlink
+            let nwritten = try wasi.fd_readdir(fd: preopenFd, buffer: buffer, cookie: 0, memory: memory)
+            #expect(nwritten > 0)
         }
-    #endif
+    }
 
-    #if !os(Windows)
-        @Test
-        func pathOpenDotReturnsIndependentFd() throws {
-            let t = try TestSupport.TemporaryDirectory()
-            try t.createFile(at: "hello.txt", contents: "world")
+    @Test
+    func pathOpenDotReturnsIndependentFd() throws {
+        let t = try TestSupport.TemporaryDirectory()
+        try t.createFile(at: "hello.txt", contents: "world")
 
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([
-                    .init(guestPath: "/dir", hostPath: t.url.path)
-                ])
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([
+                .init(guestPath: "/dir", hostPath: t.url.path)
+            ])
+        )
+        try bridge.runAndClose { _ in
+            let wasi = bridge.underlying
+            let preopenFd: WASIAbi.Fd = 3
+
+            // Open "." relative to the preopen — should get an independent fd
+            let dotFd = try wasi.path_open(
+                dirFd: preopenFd, dirFlags: [], path: ".",
+                oflags: [.DIRECTORY], fsRightsBase: [.FD_READ],
+                fsRightsInheriting: [], fdflags: []
             )
-            try bridge.runAndClose { _ in
-                let wasi = bridge.underlying
-                let preopenFd: WASIAbi.Fd = 3
+            #expect(dotFd != preopenFd, "path_open should return a new WASI fd")
 
-                // Open "." relative to the preopen — should get an independent fd
-                let dotFd = try wasi.path_open(
-                    dirFd: preopenFd, dirFlags: [], path: ".",
-                    oflags: [.DIRECTORY], fsRightsBase: [.FD_READ],
-                    fsRightsInheriting: [], fdflags: []
-                )
-                #expect(dotFd != preopenFd, "path_open should return a new WASI fd")
+            // Close the "." fd
+            try wasi.fd_close(fd: dotFd)
 
-                // Close the "." fd
-                try wasi.fd_close(fd: dotFd)
-
-                // The preopen must still be fully functional after closing the "." fd
-                let stat = try wasi.path_filestat_get(
-                    dirFd: preopenFd, flags: [], path: "hello.txt"
-                )
-                #expect(stat.size == 5, "preopen should still read files after closing '.' fd")
-            }
-        }
-    #endif
-
-    #if !os(Windows)
-        @Test
-        func closeReleasesPreopenedFds() throws {
-            let t = try TestSupport.TemporaryDirectory()
-            try t.createFile(at: "test.txt", contents: "hello")
-
-            let bridge = try WASIBridgeToHost(
-                fileSystem: .host().withPreopens([
-                    .init(guestPath: "/dir", hostPath: t.url.path)
-                ])
+            // The preopen must still be fully functional after closing the "." fd
+            let stat = try wasi.path_filestat_get(
+                dirFd: preopenFd, flags: [], path: "hello.txt"
             )
-            do {
-                let wasi = bridge.underlying
-                let preopenFd: WASIAbi.Fd = 3
-
-                // Preopen works before close
-                let stat = try wasi.path_filestat_get(dirFd: preopenFd, flags: [], path: "test.txt")
-                #expect(stat.size == 5)
-
-                try bridge.close()
-
-                // After close, the preopen fd should no longer be usable
-                #expect(throws: WASIAbi.Errno.EBADF) {
-                    try wasi.path_filestat_get(dirFd: preopenFd, flags: [], path: "test.txt")
-                }
-            } catch {
-                try bridge.close()
-                throw error
-            }
+            #expect(stat.size == 5, "preopen should still read files after closing '.' fd")
         }
-    #endif
+    }
 
-    #if os(macOS) || os(Linux)
+    @Test
+    func closeReleasesPreopenedFds() throws {
+        let t = try TestSupport.TemporaryDirectory()
+        try t.createFile(at: "test.txt", contents: "hello")
+
+        let bridge = try WASIBridgeToHost(
+            fileSystem: .host().withPreopens([
+                .init(guestPath: "/dir", hostPath: t.url.path)
+            ])
+        )
+        do {
+            let wasi = bridge.underlying
+            let preopenFd: WASIAbi.Fd = 3
+
+            // Preopen works before close
+            let stat = try wasi.path_filestat_get(dirFd: preopenFd, flags: [], path: "test.txt")
+            #expect(stat.size == 5)
+
+            try bridge.close()
+
+            // After close, the preopen fd should no longer be usable
+            #expect(throws: WASIAbi.Errno.EBADF) {
+                try wasi.path_filestat_get(dirFd: preopenFd, flags: [], path: "test.txt")
+            }
+        } catch {
+            try bridge.close()
+            throw error
+        }
+    }
+
+    #if os(macOS)
         // https://github.com/swiftwasm/WasmKit/issues/275
         @Test
         func fileDescriptorLeakTest() throws {

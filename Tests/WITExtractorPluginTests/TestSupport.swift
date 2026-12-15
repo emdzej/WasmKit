@@ -1,4 +1,4 @@
-#if os(macOS) || os(Linux)
+#if os(macOS)
 
     import Foundation
 
@@ -80,11 +80,7 @@
         // libdispatch on Linux can use a freed epoll registration after a watched pipe hangs up, which SwiftPM hits
         // when a plugin or child process exits, and dies with SIGSEGV (swiftlang/swift-corelibs-libdispatch#949).
         // Rerunning the same idempotent command is the only workaround available here.
-        #if os(Linux)
-            let maxAttempts = 3
-        #else
-            let maxAttempts = 1
-        #endif
+        let maxAttempts = 1
         for attempt in 1...maxAttempts {
             _ = FileManager.default.createFile(atPath: logURL.path, contents: nil)
             let logHandle = try FileHandle(forWritingTo: logURL)

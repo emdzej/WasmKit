@@ -11,22 +11,14 @@ enum BridgeProbeError: Error, Equatable {
     @Test func failedPreopenThrowsInsteadOfTrippingTheCloseCheck() throws {
         // `HostFileSystem.preopenDirectory` reports a bad path as `WASIError` everywhere except Windows,
         // where `FileDescriptor.open` fails with a translated WASI errno first.
-        #if os(Windows)
-            #expect(throws: (any Error).self) {
-                _ = try WASIBridgeToHost(
-                    preopens: [WASIBridgeToHost.Preopen(guestPath: "/", hostPath: "/definitely-not-here")]
-                )
-            }
-        #else
-            #expect(throws: WASIError.self) {
-                _ = try WASIBridgeToHost(
-                    preopens: [WASIBridgeToHost.Preopen(guestPath: "/", hostPath: "/definitely-not-here")]
-                )
-            }
-        #endif
+        #expect(throws: WASIError.self) {
+            _ = try WASIBridgeToHost(
+                preopens: [WASIBridgeToHost.Preopen(guestPath: "/", hostPath: "/definitely-not-here")]
+            )
+        }
     }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         // Windows opens a preopen `.readWrite`, which fails for a directory, so the first preopen
         // cannot succeed there and the second would not be the failure under test.
         @Test func failedPreopenAfterASuccessfulOneReleasesTheFirst() throws {

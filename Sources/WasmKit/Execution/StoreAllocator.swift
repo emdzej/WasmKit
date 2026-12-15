@@ -647,7 +647,8 @@ extension StoreAllocator {
     /// > Note:
     /// <https://webassembly.github.io/spec/core/exec/modules.html#alloc-table>
     func allocate(tableType: TableType, initialValue: Reference? = nil, resourceLimiter: any ResourceLimiter) throws -> InternalTable {
-        let pointer = try tables.allocate(initializing: TableEntity(tableType, elementTop: typeRegistry.top(of: tableType.elementType.heapType), initialValue: initialValue, resourceLimiter: resourceLimiter))
+        let pointer = try tables.allocate(
+            initializing: TableEntity(tableType, elementTop: typeRegistry.top(of: tableType.elementType.heapType), initialValue: initialValue, resourceLimiter: resourceLimiter))
         return InternalTable(unsafe: pointer)
     }
 
@@ -658,7 +659,7 @@ extension StoreAllocator {
         return InternalMemory(unsafe: pointer)
     }
 
-    #if (os(macOS) || os(Linux)) && !$Embedded
+    #if os(macOS)
         /// Allocate a memory entity wrapping an existing shared memory storage.
         ///
         /// Used by `wasi_thread_spawn` to provide the same shared memory as an

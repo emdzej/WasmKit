@@ -58,7 +58,7 @@ struct CustomPageSizeTests {
         #expect(memory.type.pageSize == 1)
     }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         /// A shared memory of 1-byte pages is bounded exactly, though it ends inside a host page
         /// where no guard page can bound it, by every kind of access, across growths that cross
         /// host pages.

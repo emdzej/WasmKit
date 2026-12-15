@@ -687,43 +687,37 @@ extension Execution {
             var pc = pc
             var md = md
             var ms = ms
-            #if !$Embedded
-                let shouldUseMprotectTrapGuards = store.value.engine.configuration.memoryBoundsChecking == .mprotect
-                let storeValue = store.value
-            #endif
+            let shouldUseMprotectTrapGuards = store.value.engine.configuration.memoryBoundsChecking == .mprotect
+            let storeValue = store.value
             while true {
                 let handler = pc.read(wasmkit_tc_exec.self)
                 try withUnsafeMutablePointer(to: &self) { execution in
                     // The mprotect guards are unavailable where there is no
                     // operating system to take the signal, and bounds checking
                     // there is always the software kind, so this arm is dead.
-                    #if !$Embedded
-                        if shouldUseMprotectTrapGuards {
-                            let trapped: Bool = {
-                                let statePtr = UnsafeMutableRawPointer(execution)
-                                var context = WasmKitDirectThreadedTrapGuardContext(
-                                    exec: handler,
-                                    sp: sp,
-                                    pc: pc,
-                                    md: md,
-                                    ms: ms,
-                                    state: statePtr
-                                )
-                                return wasmkit_trap_guard_run(wasmkit_direct_threaded_trap_guard_entry, &context)
-                            }()
-                            if trapped {
-                                var backtrace = Self.captureBacktrace(sp: sp, store: storeValue)
-                                // The faulting handler ran on its own copy of `sp`, so this one may be
-                                // an outer frame's; reading locals through it would answer for the wrong frame.
-                                backtrace.innermostSp = nil
-                                throw Trap(.memoryOutOfBounds).withBacktrace(backtrace)
-                            }
-                        } else {
-                            wasmkit_tc_start(handler, sp, pc, md, ms, execution)
+                    if shouldUseMprotectTrapGuards {
+                        let trapped: Bool = {
+                            let statePtr = UnsafeMutableRawPointer(execution)
+                            var context = WasmKitDirectThreadedTrapGuardContext(
+                                exec: handler,
+                                sp: sp,
+                                pc: pc,
+                                md: md,
+                                ms: ms,
+                                state: statePtr
+                            )
+                            return wasmkit_trap_guard_run(wasmkit_direct_threaded_trap_guard_entry, &context)
+                        }()
+                        if trapped {
+                            var backtrace = Self.captureBacktrace(sp: sp, store: storeValue)
+                            // The faulting handler ran on its own copy of `sp`, so this one may be
+                            // an outer frame's; reading locals through it would answer for the wrong frame.
+                            backtrace.innermostSp = nil
+                            throw Trap(.memoryOutOfBounds).withBacktrace(backtrace)
                         }
-                    #else
+                    } else {
                         wasmkit_tc_start(handler, sp, pc, md, ms, execution)
-                    #endif
+                    }
                 }
                 guard let (rawError, trappingSp, trappingPc) = self.trap?.pointee else { return }
                 let error = unsafeBitCast(rawError, to: Error.self)

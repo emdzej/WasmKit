@@ -94,7 +94,7 @@ extension Execution {
     /// 1-byte pages that another thread grew since `ms` was read: see `SharedMemoryStorage`.
     @inline(never)
     func isInBoundsAfterGrowth(md: Md, address: UInt64, offset: UInt64, length: UInt64) -> Bool {
-        #if (os(macOS) || os(Linux)) && !$Embedded
+        #if os(macOS)
             guard let md else { return false }
             return SharedMemoryStorage.isInBoundsAfterGrowth(base: md, address: address, offset: offset, length: length)
         #else

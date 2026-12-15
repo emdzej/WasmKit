@@ -3,19 +3,7 @@
 // compiled out otherwise.
 #if EngineStats
 
-    #if os(Windows)
-        import ucrt
-    #elseif canImport(Darwin)
-        import Darwin
-    #elseif canImport(Musl)
-        import Musl
-    #elseif canImport(Glibc)
-        import Glibc
-    #elseif canImport(Android)
-        import Android
-    #elseif canImport(WASILibc)
-        import WASILibc
-    #endif
+    import Darwin
 
     /// Standard error output stream.
     struct _Stderr: TextOutputStream {

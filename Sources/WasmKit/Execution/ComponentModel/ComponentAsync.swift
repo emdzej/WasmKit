@@ -14,20 +14,12 @@
     import WasmParser
 
     #if MultiThread
-        #if canImport(Darwin)
-            import Darwin
-        #elseif canImport(Glibc)
-            import Glibc
-        #elseif canImport(Musl)
-            import Musl
-        #elseif canImport(Android)
-            import Android
-        #endif
+        import Darwin
     #endif
 
     // MARK: - Fibers
 
-    #if MultiThread && (canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android))
+    #if MultiThread
         /// A binary semaphore: `wait` returns once `signal` was called since the last `wait`.
         final class Baton: @unchecked Sendable {
             private let mutex: UnsafeMutablePointer<pthread_mutex_t>
@@ -92,26 +84,13 @@
                 pthread_attr_setstacksize(&attributes, Self.stackSize)
                 pthread_attr_setdetachstate(&attributes, CInt(PTHREAD_CREATE_DETACHED))
                 let context = Unmanaged.passRetained(self).toOpaque()
-                #if canImport(Darwin)
-                    var thread: pthread_t?
-                    let result = pthread_create(&thread, &attributes, { context in
+                var thread: pthread_t?
+                let result = pthread_create(
+                    &thread, &attributes,
+                    { context in
                         Unmanaged<Fiber>.fromOpaque(context).takeRetainedValue().run()
                         return nil
                     }, context)
-                #elseif canImport(Musl)
-                    // musl's `pthread_t` is an opaque pointer.
-                    var thread: pthread_t?
-                    let result = pthread_create(&thread, &attributes, { context in
-                        Unmanaged<Fiber>.fromOpaque(context!).takeRetainedValue().run()
-                        return nil
-                    }, context)
-                #else
-                    var thread = pthread_t()
-                    let result = pthread_create(&thread, &attributes, { context in
-                        Unmanaged<Fiber>.fromOpaque(context!).takeRetainedValue().run()
-                        return nil
-                    }, context)
-                #endif
                 guard result == 0 else {
                     Unmanaged<Fiber>.fromOpaque(context).release()
                     throw CanonicalABIError(description: "cannot start a thread for an async task (error \(result))")

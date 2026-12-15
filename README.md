@@ -57,21 +57,15 @@ targets: [
     - No Foundation dependency
 - Compact and embeddable
     - Debug build complete in 5 seconds[^1]
-    - Builds with Embedded Swift, down to bare-metal targets
 - Batteries included
     - WASI support, WAT (WebAssembly text format) parser/assembler, etc.
 
 
 ## Supported Platforms
 
-WasmKit engine works on all major platforms supported by Swift. It is continuously tested on macOS, Ubuntu, Amazon Linux 2023, Android, and Windows,
-and should work on the following platforms:
+WasmKit supports Apple platforms only. It is continuously tested on macOS, and built for every Apple platform:
 
 - macOS 15+, iOS 18+, tvOS 18+, watchOS 11+, visionOS 2+
-- Amazon Linux 2, Debian 12, Ubuntu 22.04+, Fedora 39+
-- Android [API Level 30](https://developer.android.com/tools/releases/platforms)
-- Windows 10+
-- Bare-metal targets with Embedded Swift (see the [ESP32 example](./Examples/embedded-esp32))
 
 ## Implementation Status
 

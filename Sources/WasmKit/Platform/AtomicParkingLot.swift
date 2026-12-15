@@ -34,20 +34,7 @@ struct ParkingDeadline {
 
     import Synchronization
 
-    #if os(Windows)
-        import WinSDK
-    #elseif canImport(Darwin)
-        import Darwin
-    #elseif canImport(Musl)
-        import Musl
-    #elseif canImport(Glibc)
-        import Glibc
-    #elseif canImport(Android)
-        import Android
-    #elseif canImport(WASILibc)
-        import WASILibc
-        import wasi_pthread
-    #endif
+    import Darwin
 
     // `memory.atomic.wait`/`notify` need an OS primitive to block and wake a thread.
     // pthread provides it on Darwin, Linux (Glibc/Musl), Android (Bionic), and WASI
@@ -55,183 +42,86 @@ struct ParkingDeadline {
     // address-keyed `AtomicParkingLot` registry is platform-independent; only `BlockingSlot`,
     // the block/wake primitive, is platform-specific.
 
-    #if os(Windows)
+    /// Per-wait blocking context wrapping a pthread condvar + mutex pair.
+    ///
+    /// A class because the same slot is referenced simultaneously from the
+    /// registry (where `unpark` finds it) and the parked thread (blocking in
+    /// `wait()`). `woken` is only accessed under `pthread_mutex_lock(mutex)`.
+    final class BlockingSlot: @unchecked Sendable {
+        private let mutex: UnsafeMutablePointer<pthread_mutex_t>
+        private let cond: UnsafeMutablePointer<pthread_cond_t>
+        private var woken: Bool
 
-        /// Per-wait blocking context wrapping a Win32 condition variable + SRW lock.
-        ///
-        /// A class because the same slot is referenced simultaneously from the registry (where
-        /// `unpark` finds it) and the parked thread (blocking in `wait()`). `woken` is only
-        /// accessed while holding `lock`.
-        final class BlockingSlot: @unchecked Sendable {
-            private let lock: UnsafeMutablePointer<SRWLOCK>
-            private let cond: UnsafeMutablePointer<CONDITION_VARIABLE>
-            private var woken: Bool
+        init() {
+            mutex = .allocate(capacity: 1)
+            mutex.initialize(to: pthread_mutex_t())
+            pthread_mutex_init(mutex, nil)
 
-            init() {
-                lock = .allocate(capacity: 1)
-                lock.initialize(to: SRWLOCK())
-                InitializeSRWLock(lock)
+            cond = .allocate(capacity: 1)
+            cond.initialize(to: pthread_cond_t())
+            // Darwin has no `pthread_condattr_setclock`; wasi-libc's `CLOCK_MONOTONIC`
+            // is a time64 clock object (not an importable constant). Both use the
+            // default clock, so the timed wait below reads `CLOCK_REALTIME` to match.
+            pthread_cond_init(cond, nil)
 
-                cond = .allocate(capacity: 1)
-                cond.initialize(to: CONDITION_VARIABLE())
-                InitializeConditionVariable(cond)
+            woken = false
+        }
 
-                woken = false
-            }
+        deinit {
+            pthread_cond_destroy(cond)
+            cond.deinitialize(count: 1)
+            cond.deallocate()
 
-            deinit {
-                // `SRWLOCK` / `CONDITION_VARIABLE` need no explicit destruction.
-                cond.deinitialize(count: 1)
-                cond.deallocate()
-                lock.deinitialize(count: 1)
-                lock.deallocate()
-            }
+            pthread_mutex_destroy(mutex)
+            mutex.deinitialize(count: 1)
+            mutex.deallocate()
+        }
 
-            /// Block until woken or timeout expires.
-            /// - Parameter timeoutNs: relative timeout in nanoseconds.
-            ///   `< 0` = wait indefinitely, `0` = return immediately, `> 0` = timed wait.
-            /// - Returns: `true` if woken by `wake()`, `false` if timed out.
-            func wait(timeoutNs: Int64) -> Bool {
-                AcquireSRWLockExclusive(lock)
-                defer { ReleaseSRWLockExclusive(lock) }
+        /// Block until woken or timeout expires.
+        /// - Parameter timeoutNs: relative timeout in nanoseconds.
+        ///   `< 0` = wait indefinitely, `0` = return immediately, `> 0` = timed wait.
+        /// - Returns: `true` if woken by `wake()`, `false` if timed out.
+        func wait(timeoutNs: Int64) -> Bool {
+            pthread_mutex_lock(mutex)
+            defer { pthread_mutex_unlock(mutex) }
 
-                if timeoutNs == 0 {
-                    return woken
-                }
-
-                if timeoutNs < 0 {
-                    while !woken {
-                        _ = SleepConditionVariableSRW(cond, lock, INFINITE, 0)
-                    }
-                    return true
-                }
-
-                // `SleepConditionVariableSRW` takes a relative millisecond timeout and may wake
-                // spuriously, so loop against a monotonic deadline (`GetTickCount64`, in ms).
-                let timeoutMs = (UInt64(timeoutNs) &+ 999_999) / 1_000_000
-                let deadline = GetTickCount64() &+ timeoutMs
-                while !woken {
-                    let now = GetTickCount64()
-                    if now >= deadline { break }
-                    // Clamp below `INFINITE` (0xFFFF_FFFF); if it exceeds that, the loop re-sleeps.
-                    let ms = DWORD(min(deadline - now, 0xFFFF_FFFE))
-                    _ = SleepConditionVariableSRW(cond, lock, ms, 0)
-                }
+            if timeoutNs == 0 {
                 return woken
             }
 
-            /// Wake the thread blocked on this slot.
-            func wake() {
-                AcquireSRWLockExclusive(lock)
-                woken = true
-                WakeConditionVariable(cond)
-                ReleaseSRWLockExclusive(lock)
-            }
-        }
-
-    #else
-
-        /// Per-wait blocking context wrapping a pthread condvar + mutex pair.
-        ///
-        /// A class because the same slot is referenced simultaneously from the
-        /// registry (where `unpark` finds it) and the parked thread (blocking in
-        /// `wait()`). `woken` is only accessed under `pthread_mutex_lock(mutex)`.
-        final class BlockingSlot: @unchecked Sendable {
-            private let mutex: UnsafeMutablePointer<pthread_mutex_t>
-            private let cond: UnsafeMutablePointer<pthread_cond_t>
-            private var woken: Bool
-
-            init() {
-                mutex = .allocate(capacity: 1)
-                mutex.initialize(to: pthread_mutex_t())
-                pthread_mutex_init(mutex, nil)
-
-                cond = .allocate(capacity: 1)
-                cond.initialize(to: pthread_cond_t())
-                #if canImport(Darwin) || canImport(WASILibc)
-                    // Darwin has no `pthread_condattr_setclock`; wasi-libc's `CLOCK_MONOTONIC`
-                    // is a time64 clock object (not an importable constant). Both use the
-                    // default clock, so the timed wait below reads `CLOCK_REALTIME` to match.
-                    pthread_cond_init(cond, nil)
-                #else
-                    var attr = pthread_condattr_t()
-                    pthread_condattr_init(&attr)
-                    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC)
-                    pthread_cond_init(cond, &attr)
-                    pthread_condattr_destroy(&attr)
-                #endif
-
-                woken = false
-            }
-
-            deinit {
-                pthread_cond_destroy(cond)
-                cond.deinitialize(count: 1)
-                cond.deallocate()
-
-                pthread_mutex_destroy(mutex)
-                mutex.deinitialize(count: 1)
-                mutex.deallocate()
-            }
-
-            /// Block until woken or timeout expires.
-            /// - Parameter timeoutNs: relative timeout in nanoseconds.
-            ///   `< 0` = wait indefinitely, `0` = return immediately, `> 0` = timed wait.
-            /// - Returns: `true` if woken by `wake()`, `false` if timed out.
-            func wait(timeoutNs: Int64) -> Bool {
-                pthread_mutex_lock(mutex)
-                defer { pthread_mutex_unlock(mutex) }
-
-                if timeoutNs == 0 {
-                    return woken
-                }
-
-                if timeoutNs < 0 {
-                    while !woken {
-                        pthread_cond_wait(cond, mutex)
-                    }
-                    return true
-                }
-
-                var deadline = timespec()
-                #if canImport(Darwin)
-                    clock_gettime(CLOCK_REALTIME, &deadline)
-                #elseif canImport(WASILibc)
-                    // wasi-libc's `CLOCK_REALTIME` is a time64 clock object, not an importable
-                    // constant, so seed the (default-clock) deadline from `gettimeofday`.
-                    var now = timeval()
-                    gettimeofday(&now, nil)
-                    deadline.tv_sec = now.tv_sec
-                    deadline.tv_nsec = Int(now.tv_usec) * 1000
-                #else
-                    clock_gettime(CLOCK_MONOTONIC, &deadline)
-                #endif
-                let extraSec = timeoutNs / 1_000_000_000
-                let extraNsec = timeoutNs % 1_000_000_000
-                deadline.tv_sec += time_t(extraSec)
-                deadline.tv_nsec += Int(extraNsec)
-                if deadline.tv_nsec >= 1_000_000_000 {
-                    deadline.tv_sec += 1
-                    deadline.tv_nsec -= 1_000_000_000
-                }
-
+            if timeoutNs < 0 {
                 while !woken {
-                    let rc = pthread_cond_timedwait(cond, mutex, &deadline)
-                    if rc == ETIMEDOUT { break }
+                    pthread_cond_wait(cond, mutex)
                 }
-                return woken
+                return true
             }
 
-            /// Wake the thread blocked on this slot.
-            func wake() {
-                pthread_mutex_lock(mutex)
-                woken = true
-                pthread_cond_signal(cond)
-                pthread_mutex_unlock(mutex)
+            var deadline = timespec()
+            clock_gettime(CLOCK_REALTIME, &deadline)
+            let extraSec = timeoutNs / 1_000_000_000
+            let extraNsec = timeoutNs % 1_000_000_000
+            deadline.tv_sec += time_t(extraSec)
+            deadline.tv_nsec += Int(extraNsec)
+            if deadline.tv_nsec >= 1_000_000_000 {
+                deadline.tv_sec += 1
+                deadline.tv_nsec -= 1_000_000_000
             }
+
+            while !woken {
+                let rc = pthread_cond_timedwait(cond, mutex, &deadline)
+                if rc == ETIMEDOUT { break }
+            }
+            return woken
         }
 
-    #endif
+        /// Wake the thread blocked on this slot.
+        func wake() {
+            pthread_mutex_lock(mutex)
+            woken = true
+            pthread_cond_signal(cond)
+            pthread_mutex_unlock(mutex)
+        }
+    }
 
     /// Manages waiting threads for atomic memory operations.
     package final class AtomicParkingLot: Sendable {

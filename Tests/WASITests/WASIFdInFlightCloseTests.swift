@@ -151,7 +151,7 @@ import WasmTypes
         #expect(stdout.isClosed)
     }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         /// The same for a host descriptor, which is what the host could reuse.
         @Test(.disabled(if: TestSupport.hostPreopensUnavailable, "host preopens are not available on this platform"))
         func closeKeepsAnInFlightHostDescriptorOpen() throws {

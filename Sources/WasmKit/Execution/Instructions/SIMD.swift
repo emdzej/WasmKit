@@ -6,11 +6,7 @@ import WasmTypes
 
 // What `SIMD` requires of its scalars, which a lane type must refine to be one: Embedded Swift
 // has no `Codable`, and does not require it.
-#if $Embedded
-    typealias V128LaneScalar = SIMDScalar & Hashable
-#else
-    typealias V128LaneScalar = SIMDScalar & Hashable & Codable
-#endif
+typealias V128LaneScalar = SIMDScalar & Hashable & Codable
 
 /// A type a `v128` can be split into lanes of.
 protocol V128Lane: V128LaneScalar {

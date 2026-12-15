@@ -1,12 +1,6 @@
-#if (os(macOS) || os(Linux)) && !$Embedded
+#if os(macOS)
 
-    #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        import Darwin
-    #elseif canImport(Musl)
-        import Musl
-    #elseif canImport(Glibc)
-        import Glibc
-    #endif
+    import Darwin
 
     struct MprotectLinearMemory {
         static func wasm32ReservationSize(offsetGuardSize: Int) -> Int {

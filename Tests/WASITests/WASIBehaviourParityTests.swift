@@ -1,16 +1,9 @@
+import Darwin
 import Foundation
 import Testing
 import WasmTypes
 
 @_spi(WASIPlatform) @testable import WASI
-
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#endif
 
 /// The in-memory filesystem, host filesystem and stdio answer the guest the way a host
 /// directory and `renameat`, `lseek` or `futimens` would.
@@ -87,7 +80,7 @@ import WasmTypes
         }
     }
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
         /// Reads move the entry's own position, which `fd_seek` must report and start from.
         @Test func seekingAHandleBackedFileFollowsReads() throws {
             let directory = try TestSupport.TemporaryDirectory()

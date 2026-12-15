@@ -11,7 +11,7 @@ struct SpectestTests {
         projectDir
         .appendingPathComponent("Vendor/testsuite")
     /// Whether the default engine can back a shared memory here (requires mprotect: not ASan,
-    /// not token threading, 64-bit macOS/Linux).
+    /// not token threading, 64-bit macOS).
     static let sharedMemorySupported: Bool = {
         // A shared memory type only validates with the threads feature.
         var configuration = EngineConfiguration()
@@ -66,25 +66,21 @@ struct SpectestTests {
         }
     }
 
-    #if !os(Android)
-        @Test(
-            .disabled("unable to run spectest on Android due to missing files on emulator", platforms: [.android]),
-            arguments: try SpectestTests.testCases(in: SpectestTests.testPaths + SpectestTests.sharedMemoryTestPaths)
-        )
-        func run(test: TestCase) throws {
-            try Self.run(test: test, configuration: EngineConfiguration())
-        }
+    @Test(
+        arguments: try SpectestTests.testCases(in: SpectestTests.testPaths + SpectestTests.sharedMemoryTestPaths)
+    )
+    func run(test: TestCase) throws {
+        try Self.run(test: test, configuration: EngineConfiguration())
+    }
 
-        @Test(
-            .disabled("unable to run spectest on Android due to missing files on emulator", platforms: [.android]),
-            arguments: try SpectestTests.testCases(in: SpectestTests.testPaths)
-        )
-        func runWithTokenThreading(test: TestCase) throws {
-            var defaultConfig = EngineConfiguration()
-            guard defaultConfig.threadingModel != .token else { return }
-            defaultConfig.threadingModel = .token
-            // Sanity check that non-default threading models work.
-            try Self.run(test: test, configuration: defaultConfig)
-        }
-    #endif
+    @Test(
+        arguments: try SpectestTests.testCases(in: SpectestTests.testPaths)
+    )
+    func runWithTokenThreading(test: TestCase) throws {
+        var defaultConfig = EngineConfiguration()
+        guard defaultConfig.threadingModel != .token else { return }
+        defaultConfig.threadingModel = .token
+        // Sanity check that non-default threading models work.
+        try Self.run(test: test, configuration: defaultConfig)
+    }
 }

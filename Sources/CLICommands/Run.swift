@@ -10,10 +10,6 @@ import WasmTypes
 
 #if os(macOS)
     import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
 #endif
 
 #if ComponentModel
@@ -156,16 +152,12 @@ package struct Run: AsyncParsableCommand {
     var argv0: String?
 
     enum ThreadingModel: String, ExpressibleByArgument, CaseIterable {
-        #if !os(WASI)
-            case direct
-        #endif
+        case direct
         case token
 
         func resolve() -> EngineConfiguration.ThreadingModel {
             switch self {
-            #if !os(WASI)
-                case .direct: return .direct
-            #endif
+            case .direct: return .direct
             case .token: return .token
             }
         }
@@ -237,7 +229,7 @@ package struct Run: AsyncParsableCommand {
     package init() {}
 
     package func run() async throws {
-        #if WasmDebuggingSupport && !os(Windows)
+        #if WasmDebuggingSupport
 
             if let debuggerPort {
                 let debuggerServer = DebuggerServer(
@@ -491,12 +483,7 @@ package struct Run: AsyncParsableCommand {
 
     /// Opens a listening socket for each `--tcplisten`, which stays open until the process exits.
     private func openTCPListeners() throws -> [CInt] {
-        #if os(Windows) || os(WASI)
-            guard tcpListen.isEmpty else { throw ValidationError("--tcplisten is not supported on this platform.") }
-            return []
-        #else
-            return try deriveTCPListenAddresses().map { try TCPListener(host: $0.host, port: $0.port).fd }
-        #endif
+        return try deriveTCPListenAddresses().map { try TCPListener(host: $0.host, port: $0.port).fd }
     }
 
     func instantiateWASI(module: Module, interceptor: EngineInterceptor?) throws -> (Store, () throws -> Void) {
@@ -667,10 +654,6 @@ extension WasmFeatureSet.Feature {
 private func wasiThreadsTerminateProcess(_ code: Int32) -> Never {
     #if os(macOS)
         Darwin.exit(code)
-    #elseif canImport(Glibc)
-        Glibc.exit(code)
-    #elseif canImport(Musl)
-        Musl.exit(code)
     #else
         fatalError("WASI Threads is unavailable on this platform")
     #endif

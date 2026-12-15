@@ -1032,15 +1032,11 @@ final class WASIImplementation: Sendable {
     /// The host clock behind a CPU-time clock. A host without one, such as one that is itself a
     /// WASI guest, where wasi-libc only emulates them, gives `ENOTSUP`.
     private static func cpuTimeClock(_ id: WASIAbi.ClockId) throws -> PlatformClock {
-        #if os(WASI) || os(Windows)
-            throw WASIAbi.Errno.ENOTSUP
-        #else
-            switch id {
-            case .PROCESS_CPUTIME_ID: return .processCPUTime
-            case .THREAD_CPUTIME_ID: return .threadCPUTime
-            default: throw WASIAbi.Errno.EINVAL
-            }
-        #endif
+        switch id {
+        case .PROCESS_CPUTIME_ID: return .processCPUTime
+        case .THREAD_CPUTIME_ID: return .threadCPUTime
+        default: throw WASIAbi.Errno.EINVAL
+        }
     }
 
     /// Return the time value of a clock.

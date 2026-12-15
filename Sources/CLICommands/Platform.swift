@@ -3,27 +3,11 @@
 // macros don't import into Swift). This intentionally duplicates a sliver of
 // IO code found elsewhere in the package: the WASI module's platform layer is
 // an implementation detail of WASI and is not shared as a utility.
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif canImport(Android)
-    import Android
-#elseif os(Windows)
-    import ucrt
-#elseif os(WASI)
-    import WASILibc
-#endif
+import Darwin
 
 // wasi-libc's and Bionic's `FILE` is an incomplete type, which Swift imports
 // as an opaque pointer rather than a pointee type.
-#if os(WASI) || os(Android)
-    private typealias CFILEPointer = OpaquePointer
-#else
-    private typealias CFILEPointer = UnsafeMutablePointer<FILE>
-#endif
+private typealias CFILEPointer = UnsafeMutablePointer<FILE>
 
 enum CLIFile {
     struct Error: Swift.Error, CustomStringConvertible {
@@ -40,11 +24,7 @@ enum CLIFile {
         /// must reposition via ``seekToStart()`` (not raw seeks) so the
         /// stream and descriptor stay in sync.
         var rawValue: CInt {
-            #if os(Windows)
-                return _fileno(stream)
-            #else
-                return fileno(stream)
-            #endif
+            return fileno(stream)
         }
 
         /// Reads up to `maxLength` bytes from the current offset. A shorter
@@ -97,16 +77,7 @@ enum CLIFile {
     }
 
     private static func _open(_ path: String, mode: String, what: String) throws -> CFILEPointer {
-        #if os(Windows)
-            // Use the wide-character variant so non-ASCII paths survive.
-            let stream = path.withCString(encodedAs: UTF16.self) { widePath in
-                mode.withCString(encodedAs: UTF16.self) { wideMode in
-                    _wfopen(widePath, wideMode)
-                }
-            }
-        #else
-            let stream = path.withCString { fopen($0, mode) }
-        #endif
+        let stream = path.withCString { fopen($0, mode) }
         guard let stream else {
             throw Error(description: "Failed to \(what) file: \(path) (\(_errnoMessage()))")
         }
@@ -114,12 +85,7 @@ enum CLIFile {
     }
 
     fileprivate static func _errnoMessage() -> String {
-        #if os(Windows)
-            var errnoValue: CInt = 0
-            _get_errno(&errnoValue)
-        #else
-            let errnoValue = errno
-        #endif
+        let errnoValue = errno
         guard let message = strerror(errnoValue) else { return "errno \(errnoValue)" }
         return String(cString: message)
     }

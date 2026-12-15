@@ -14,7 +14,7 @@
 // rather than a language standard feature after LLVM 19. We check
 // `__has_extension(swiftasynccc)` too for compatibility with older versions.
 // See https://github.com/llvm/llvm-project/pull/85347
-#if defined(__clang__) && !defined(__wasi__)
+#if defined(__clang__)
 #  if __has_feature(swiftasynccc) || __has_extension(swiftasynccc)
 #    define WASMKIT_HAS_SWIFTASYNCCC 1
 #  else
@@ -96,7 +96,7 @@
 #  include <TargetConditionals.h>
 #endif
 
-#if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
+#if defined(__APPLE__) && TARGET_OS_OSX
 #  define WASMKIT_MPROTECT_BOUND_CHECKING 1
 #else
 #  define WASMKIT_MPROTECT_BOUND_CHECKING 0

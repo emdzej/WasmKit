@@ -22,22 +22,9 @@ enum TestSupport {
         let templatePath = tempdir.appendingPathComponent("WasmKit.XXXXXX")
         var template = [UInt8](templatePath.path.utf8).map({ UInt8($0) }) + [UInt8(0)]
 
-        #if os(Windows)
-            if _mktemp_s(&template, template.count) != 0 {
-                throw Error(errno: errno)
-            }
-            if _mkdir(template) != 0 {
-                throw Error(errno: errno)
-            }
-        #else
-            if mkdtemp(&template) == nil {
-                #if os(Android)
-                    throw Error(errno: __errno().pointee)
-                #else
-                    throw Error(errno: errno)
-                #endif
-            }
-        #endif
+        if mkdtemp(&template) == nil {
+            throw Error(errno: errno)
+        }
 
         let path = String(decoding: template.dropLast(), as: UTF8.self)
         var shouldRetain = false
@@ -58,13 +45,8 @@ enum TestSupport {
             }
             print("Executable path \(url.path) specified by \(envName) is not found or not executable, falling back to PATH lookup")
         }
-        #if os(Windows)
-            let pathEnvVar = "Path"
-            let pathSeparator: Character = ";"
-        #else
-            let pathEnvVar = "PATH"
-            let pathSeparator: Character = ":"
-        #endif
+        let pathEnvVar = "PATH"
+        let pathSeparator: Character = ":"
 
         let paths = ProcessInfo.processInfo.environment[pathEnvVar] ?? ""
         let searchPaths = paths.split(separator: pathSeparator).map(String.init)

@@ -30,5 +30,5 @@ consume an ID.
 This is intentionally a process-oriented CLI capability, not a general
 long-lived embedding API. A worker trap or `proc_exit` terminates the host
 process; returning from `_start` also terminates it, allowing the operating
-system to clean up detached workers. It requires a 64-bit macOS or Linux host,
+system to clean up detached workers. It requires a 64-bit macOS host,
 and the `MultiThread` package trait when building the CLI product.

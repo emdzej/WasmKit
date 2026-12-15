@@ -1,4 +1,4 @@
-#if canImport(os.signpost) && !$Embedded
+#if canImport(os.signpost)
     import os.signpost
 
     /// A `RuntimeInterceptor` that emits signposts for each function call

@@ -13,7 +13,7 @@ let DarwinPlatforms: [Platform] = [.macOS, .iOS, .watchOS, .tvOS, .visionOS]
 // (https://github.com/swiftlang/swift-package-manager/issues/9517).
 let swiftSettings: [SwiftSetting] =
     Context.environment["WASMKIT_WARNINGS_AS_ERRORS"] != nil
-    ? [.treatAllWarnings(as: .error, .when(platforms: DarwinPlatforms + [.linux, .wasi, .android, .openbsd]))]
+    ? [.treatAllWarnings(as: .error, .when(platforms: DarwinPlatforms))]
     : []
 
 /// Settings for the engine itself, which stores a few values inline with `Cell` (see
@@ -31,7 +31,6 @@ let cliCommandsTarget = Target.target(
         "WasmKitWASIThreads",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
     ],
-    exclude: ["CMakeLists.txt"],
     swiftSettings: swiftSettings
 )
 
@@ -85,7 +84,6 @@ let package = Package(
         .executableTarget(
             name: "CLI",
             dependencies: ["CLICommands"],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .target(
@@ -103,7 +101,6 @@ let package = Package(
                     condition: .when(traits: ["ComponentModel"])
                 ),
             ],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: engineSwiftSettings
         ),
         .target(name: "_CWasmKit"),
@@ -116,7 +113,6 @@ let package = Package(
         .target(
             name: "WASTRunner",
             dependencies: ["WasmKit", "WAT", "WasmParser"],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
@@ -135,7 +131,6 @@ let package = Package(
                     condition: .when(traits: ["ComponentModel"])
                 ),
             ],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
@@ -160,7 +155,6 @@ let package = Package(
                     condition: .when(traits: ["ComponentModel"])
                 ),
             ],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
@@ -175,19 +169,17 @@ let package = Package(
             swiftSettings: swiftSettings
         ),
 
-        .target(name: "WasmTypes", exclude: ["CMakeLists.txt"], swiftSettings: swiftSettings),
+        .target(name: "WasmTypes", swiftSettings: swiftSettings),
 
         .target(
             name: "WasmKitWASI",
             dependencies: ["WasmKit", "WASI"],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .target(name: "CWasmKitWASIThreads"),
         .target(
             name: "WasmKitWASIThreads",
             dependencies: ["WasmKit", "CWasmKitWASIThreads"],
-            exclude: ["CMakeLists.txt"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
@@ -198,14 +190,9 @@ let package = Package(
         ),
         .target(
             name: "WASI",
-            dependencies: [
-                "WasmTypes",
-                .target(name: "CWASIPlatform", condition: .when(platforms: [.wasi])),
-            ],
-            exclude: ["CMakeLists.txt"],
+            dependencies: ["WasmTypes"],
             swiftSettings: swiftSettings
         ),
-        .target(name: "CWASIPlatform"),
         .testTarget(name: "WASITests", dependencies: ["WASI", "WasmKitWASI"], swiftSettings: swiftSettings),
 
         // Component Model (CM)
@@ -361,8 +348,6 @@ if ProcessInfo.processInfo.environment["SWIFTCI_USE_LOCAL_DEPS"] == nil {
     ]
 }
 
-#if !os(Windows)
-    // Add build tool plugins only for non-Windows platforms
     package.products.append(contentsOf: [
         .plugin(name: "WITOverlayPlugin", targets: ["WITOverlayPlugin"]),
         .plugin(name: "WITExtractorPlugin", targets: ["WITExtractorPlugin"]),
@@ -398,7 +383,6 @@ if ProcessInfo.processInfo.environment["SWIFTCI_USE_LOCAL_DEPS"] == nil {
         .target(name: "GDBRemoteProtocol", condition: .when(traits: ["WasmDebuggingSupport"])),
         .target(name: "WasmKitGDBHandler", condition: .when(traits: ["WasmDebuggingSupport"])),
     ])
-#endif
 
 cliCommandsTarget.dependencies.append(contentsOf: [
     .target(name: "GDBRemoteProtocol", condition: .when(traits: ["WasmDebuggingSupport"])),

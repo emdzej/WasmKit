@@ -293,54 +293,52 @@ import WasmTypes
 
     // MARK: - Clocks beside descriptors
 
-    #if !os(WASI) && !os(Windows)
-        private func withPipeAsStdin(_ body: (WASIImplementation, FileHandle) throws -> Void) throws {
-            let pipe = Pipe()
-            try withExtendedLifetime(pipe) {
-                let bridge = try WASIBridgeToHost(fileSystem: .host().withStdio(stdin: pipe.fileHandleForReading.fileDescriptor))
-                try bridge.runAndClose { try body($0.underlying, pipe.fileHandleForWriting) }
-            }
+    private func withPipeAsStdin(_ body: (WASIImplementation, FileHandle) throws -> Void) throws {
+        let pipe = Pipe()
+        try withExtendedLifetime(pipe) {
+            let bridge = try WASIBridgeToHost(fileSystem: .host().withStdio(stdin: pipe.fileHandleForReading.fileDescriptor))
+            try bridge.runAndClose { try body($0.underlying, pipe.fileHandleForWriting) }
         }
+    }
 
-        @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
-        func aClockFiresBesideADescriptorThatIsNeverReady() throws {
-            try withPipeAsStdin { wasi, _ in
-                let subscriptions = [
-                    WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
-                    Self.clock(2, .MONOTONIC, timeout: 1_500_000),
-                ]
-                let (events, elapsed) = try pollOneoff(wasi, subscriptions)
-                #expect(events == [Self.clockEvent(2)])
-                #expect(elapsed >= .microseconds(1500))
-            }
+    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    func aClockFiresBesideADescriptorThatIsNeverReady() throws {
+        try withPipeAsStdin { wasi, _ in
+            let subscriptions = [
+                WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
+                Self.clock(2, .MONOTONIC, timeout: 1_500_000),
+            ]
+            let (events, elapsed) = try pollOneoff(wasi, subscriptions)
+            #expect(events == [Self.clockEvent(2)])
+            #expect(elapsed >= .microseconds(1500))
         }
+    }
 
-        @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
-        func aReadyDescriptorIsReportedWithoutTheClocksBesideIt() throws {
-            try withPipeAsStdin { wasi, writeEnd in
-                try writeEnd.write(contentsOf: Data("x".utf8))
-                let subscriptions = [
-                    WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
-                    Self.clock(2, .MONOTONIC, timeout: 0),
-                    Self.clock(3, .MONOTONIC, timeout: 0, flags: .isAbsoluteTime),
-                ]
-                let (events, _) = try pollOneoff(wasi, subscriptions)
-                #expect(events == [.init(userData: 1, error: .SUCCESS, eventType: .fdRead, fdReadWrite: .init(nBytes: 0, flags: []))])
-            }
+    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    func aReadyDescriptorIsReportedWithoutTheClocksBesideIt() throws {
+        try withPipeAsStdin { wasi, writeEnd in
+            try writeEnd.write(contentsOf: Data("x".utf8))
+            let subscriptions = [
+                WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
+                Self.clock(2, .MONOTONIC, timeout: 0),
+                Self.clock(3, .MONOTONIC, timeout: 0, flags: .isAbsoluteTime),
+            ]
+            let (events, _) = try pollOneoff(wasi, subscriptions)
+            #expect(events == [.init(userData: 1, error: .SUCCESS, eventType: .fdRead, fdReadWrite: .init(nBytes: 0, flags: []))])
         }
+    }
 
-        // `poll(2)` waits in whole milliseconds, so the wait ends at 2 ms, by which the 1.7 ms clock has also expired.
-        @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
-        func clocksThatExpireBeforeAnFdTimeoutAreAllReported() throws {
-            try withPipeAsStdin { wasi, _ in
-                let subscriptions = [
-                    WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
-                    Self.clock(2, .MONOTONIC, timeout: 1_000_001),
-                    Self.clock(3, .MONOTONIC, timeout: 1_700_000),
-                ]
-                let (events, _) = try pollOneoff(wasi, subscriptions)
-                #expect(events == [Self.clockEvent(2), Self.clockEvent(3)])
-            }
+    // `poll(2)` waits in whole milliseconds, so the wait ends at 2 ms, by which the 1.7 ms clock has also expired.
+    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    func clocksThatExpireBeforeAnFdTimeoutAreAllReported() throws {
+        try withPipeAsStdin { wasi, _ in
+            let subscriptions = [
+                WASIAbi.Subscription(userData: 1, union: .fdRead(0)),
+                Self.clock(2, .MONOTONIC, timeout: 1_000_001),
+                Self.clock(3, .MONOTONIC, timeout: 1_700_000),
+            ]
+            let (events, _) = try pollOneoff(wasi, subscriptions)
+            #expect(events == [Self.clockEvent(2), Self.clockEvent(3)])
         }
-    #endif
+    }
 }
