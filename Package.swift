@@ -105,20 +105,14 @@ let package = Package(
         ),
         .target(name: "_CWasmKit"),
         .target(
-            name: "WasmKitFuzzing",
-            dependencies: ["WasmKit"],
-            path: "FuzzTesting/Sources/WasmKitFuzzing",
-            swiftSettings: swiftSettings
-        ),
-        .target(
             name: "WASTRunner",
             dependencies: ["WasmKit", "WAT", "WasmParser"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
             name: "WasmKitTests",
-            dependencies: ["WasmKit", "WAT", "WasmKitFuzzing", "WASTRunner"],
-            exclude: ["ExtraSuite"],
+            dependencies: ["WasmKit", "WAT", "WASTRunner"],
+            exclude: ["ExtraSuite", "FuzzTranslatorFailCases"],
             swiftSettings: swiftSettings
         ),
 
