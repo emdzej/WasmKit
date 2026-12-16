@@ -1,6 +1,4 @@
 // System clocks for the WASI platform layer, wrapping `clock_gettime`.
-// Windows clocks use QueryPerformanceCounter/GetSystemTimePreciseAsFileTime
-// directly in `PALSystemClocks.swift` and don't go through this wrapper.
 import Darwin
 
 /// A system clock in canonical form; each case maps to the platform's
@@ -11,8 +9,7 @@ enum PlatformClock {
     case monotonic
     /// The wall clock.
     case realtime
-    /// Darwin's raw uptime clock (`CLOCK_UPTIME_RAW`); Linux's raw
-    /// monotonic clock.
+    /// Darwin's raw uptime clock (`CLOCK_UPTIME_RAW`).
     case rawUptime
     /// BSD's uptime clock.
     case uptime

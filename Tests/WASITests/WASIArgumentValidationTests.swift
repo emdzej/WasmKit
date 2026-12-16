@@ -171,7 +171,7 @@ import WasmTypes
 
     /// Only the bytes actually produced are written back, so the size the guest
     /// declares for the destination does not have to be addressable.
-    @Test(.disabled(if: TestSupport.hostPreopensUnavailable, "host preopens are not available on this platform"))
+    @Test
     func prestatDirNameWritesOnlyThePathItReturns() throws {
         try withMemoryBackedWASI { wasi, memory in
             try wasi.fd_prestat_dir_name(
@@ -180,7 +180,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.hostPreopensUnavailable, "host preopens are not available on this platform"))
+    @Test
     func readlinkWritesOnlyTheLinkItReturns() throws {
         try withHostBackedWASI { wasi, memory, directory in
             try directory.createSymlink(at: "link", to: "a.txt")
@@ -195,7 +195,7 @@ import WasmTypes
 
     /// A subscription set with no clock in it waits indefinitely rather than
     /// carrying a timeout that does not fit the platform call.
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func pollingOnADescriptorWithoutAClockSubscriptionWorks() throws {
         let directory = try TestSupport.TemporaryDirectory()
         try directory.createFile(at: "in.txt", contents: "hello")

@@ -162,8 +162,8 @@
                         }
 
                     case .assertInvalid, .assertMalformed, .assertUnlinkable, .componentInstance, .register, .invoke:
-                        // TODO: Not implemented yet
-                        // TODO: .assertInvalid, .assertMalformed, .register, .invoke commands not implemented yet
+                        // Checked by `ComponentResourceTests.suite` and `ComponentAsyncTests`, which
+                        // run whole files; this test checks the text format's results only.
                         continue
                     }
                 } catch {

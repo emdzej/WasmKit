@@ -5,39 +5,18 @@ import Foundation
 @testable import WasmKit
 
 enum TestSupport {
-    /// Opening a host directory as a preopen returns `EACCES` on Windows, so
-    /// tests that need one run against the in-memory filesystem only there.
-    static var hostPreopensUnavailable: Bool {
-        return false
-    }
-
-    /// `poll_oneoff` is `ENOTSUP` on Windows.
-    static var pollUnavailable: Bool { hostPreopensUnavailable }
-
     /// `true` selects a host-backed filesystem, `false` the in-memory one.
-    static var fileSystemBackings: [Bool] {
-        hostPreopensUnavailable ? [false] : [true, false]
-    }
+    static let fileSystemBackings = [true, false]
 
     #if os(macOS)
         /// Comparing paths rather than descriptor counts keeps assertions immune to whatever tests
         /// run in parallel.
         static func openDescriptorPaths() throws -> Set<String> {
-            #if os(macOS)
-                let fdDirectory = "/dev/fd"
-            #else
-                let fdDirectory = "/proc/self/fd"
-            #endif
+            let fdDirectory = "/dev/fd"
             var paths: Set<String> = []
             for entry in try FileManager.default.contentsOfDirectory(atPath: fdDirectory) {
                 var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-                #if os(macOS)
-                    guard let fd = Int32(entry), fcntl(fd, F_GETPATH, &buffer) != -1 else { continue }
-                #else
-                    let length = readlink("\(fdDirectory)/\(entry)", &buffer, buffer.count - 1)
-                    guard length > 0 else { continue }
-                    buffer[length] = 0
-                #endif
+                guard let fd = Int32(entry), fcntl(fd, F_GETPATH, &buffer) != -1 else { continue }
                 paths.insert(string(fromCString: buffer))
             }
             return paths

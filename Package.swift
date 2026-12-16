@@ -71,9 +71,9 @@ let package = Package(
         // Collects instruction-trigram statistics during execution and dumps
         // them to stderr on exit. Development-only diagnostics.
         "EngineStats",
-        // Serializes shared engine state with real locks. Disable only for
-        // single-threaded environments (e.g. bare-metal Embedded Swift) where
-        // the Synchronization module provides no Mutex.
+        // Serializes shared engine state with real locks, and enables shared memories, WASI
+        // Threads and async component calls. Disable only for an embedder that never uses the
+        // engine from more than one thread.
         "MultiThread",
         // Textual instruction dumping (`wasmkit explore`).
         "Disassembler",
@@ -342,41 +342,41 @@ if ProcessInfo.processInfo.environment["SWIFTCI_USE_LOCAL_DEPS"] == nil {
     ]
 }
 
-    package.products.append(contentsOf: [
-        .plugin(name: "WITOverlayPlugin", targets: ["WITOverlayPlugin"]),
-        .plugin(name: "WITExtractorPlugin", targets: ["WITExtractorPlugin"]),
-    ])
+package.products.append(contentsOf: [
+    .plugin(name: "WITOverlayPlugin", targets: ["WITOverlayPlugin"]),
+    .plugin(name: "WITExtractorPlugin", targets: ["WITExtractorPlugin"]),
+])
 
-    package.targets.append(contentsOf: [
-        .plugin(name: "WITOverlayPlugin", capability: .buildTool(), dependencies: ["WITTool"]),
-        .plugin(name: "GenerateOverlayForTesting", capability: .buildTool(), dependencies: ["WITTool"]),
-        .testTarget(
-            name: "WITOverlayGeneratorTests",
-            dependencies: ["WITOverlayGenerator", "WasmKit", "WasmKitWASI"],
-            exclude: ["Fixtures", "Compiled", "Generated", "EmbeddedSupport"],
-            swiftSettings: swiftSettings,
-            plugins: [.plugin(name: "GenerateOverlayForTesting")]
+package.targets.append(contentsOf: [
+    .plugin(name: "WITOverlayPlugin", capability: .buildTool(), dependencies: ["WITTool"]),
+    .plugin(name: "GenerateOverlayForTesting", capability: .buildTool(), dependencies: ["WITTool"]),
+    .testTarget(
+        name: "WITOverlayGeneratorTests",
+        dependencies: ["WITOverlayGenerator", "WasmKit", "WasmKitWASI"],
+        exclude: ["Fixtures", "Compiled", "Generated", "EmbeddedSupport"],
+        swiftSettings: swiftSettings,
+        plugins: [.plugin(name: "GenerateOverlayForTesting")]
+    ),
+    .plugin(
+        name: "WITExtractorPlugin",
+        capability: .command(
+            intent: .custom(verb: "extract-wit", description: "Extract WIT definition from Swift module"),
+            permissions: []
         ),
-        .plugin(
-            name: "WITExtractorPlugin",
-            capability: .command(
-                intent: .custom(verb: "extract-wit", description: "Extract WIT definition from Swift module"),
-                permissions: []
-            ),
-            dependencies: ["WITTool"]
-        ),
-        .testTarget(
-            name: "WITExtractorPluginTests",
-            exclude: ["Fixtures"],
-            swiftSettings: swiftSettings
-        ),
+        dependencies: ["WITTool"]
+    ),
+    .testTarget(
+        name: "WITExtractorPluginTests",
+        exclude: ["Fixtures"],
+        swiftSettings: swiftSettings
+    ),
 
-    ])
+])
 
-    cliCommandsTestTarget.dependencies.append(contentsOf: [
-        .target(name: "GDBRemoteProtocol", condition: .when(traits: ["WasmDebuggingSupport"])),
-        .target(name: "WasmKitGDBHandler", condition: .when(traits: ["WasmDebuggingSupport"])),
-    ])
+cliCommandsTestTarget.dependencies.append(contentsOf: [
+    .target(name: "GDBRemoteProtocol", condition: .when(traits: ["WasmDebuggingSupport"])),
+    .target(name: "WasmKitGDBHandler", condition: .when(traits: ["WasmDebuggingSupport"])),
+])
 
 cliCommandsTarget.dependencies.append(contentsOf: [
     .target(name: "GDBRemoteProtocol", condition: .when(traits: ["WasmDebuggingSupport"])),

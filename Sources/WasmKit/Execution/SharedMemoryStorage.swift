@@ -5,9 +5,7 @@
     import Synchronization
     import WasmParser
 
-    #if os(macOS)
-        import Darwin
-    #endif
+    import Darwin
 
     /// Thread-safe backing store for a shared linear memory.
     ///

@@ -187,9 +187,9 @@ public struct EngineConfiguration: Sendable {
     /// Like ``fuelMetering``, this is a translation-time property.
     public var epochInterruption: Bool
 
-    /// FIXME: Make it public once we add mprotect-based bounds checking with JIT.
-    /// Extra reserved bytes after the 4 GiB wasm32 address space for future
-    /// unchecked constant-offset accesses in JIT code.
+    /// Extra reserved bytes after the 4 GiB wasm32 address space, for unchecked
+    /// constant-offset accesses. Internal: only a compiler emitting such accesses
+    /// would need to tune it, and the interpreter checks every offset.
     internal var memoryOffsetGuardSize: Int = 64 * 1024
 
     /// Initializes a new instance of `EngineConfiguration`.

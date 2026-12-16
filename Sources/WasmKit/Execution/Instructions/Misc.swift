@@ -111,8 +111,10 @@ extension Execution {
 extension Execution {
     @inline(__always)
     mutating func i64Add128(sp: Sp, immediate: Instruction.WideArithmeticOperand) {
-        let lhsLow = sp[i64: immediate.lhsLow], lhsHigh = sp[i64: immediate.lhsHigh]
-        let rhsLow = sp[i64: immediate.rhsLow], rhsHigh = sp[i64: immediate.rhsHigh]
+        let lhsLow = sp[i64: immediate.lhsLow]
+        let lhsHigh = sp[i64: immediate.lhsHigh]
+        let rhsLow = sp[i64: immediate.rhsLow]
+        let rhsHigh = sp[i64: immediate.rhsHigh]
         let (low, carry) = lhsLow.addingReportingOverflow(rhsLow)
         sp[i64: immediate.resultLow] = low
         sp[i64: immediate.resultHigh] = lhsHigh &+ rhsHigh &+ (carry ? 1 : 0)
@@ -120,8 +122,10 @@ extension Execution {
 
     @inline(__always)
     mutating func i64Sub128(sp: Sp, immediate: Instruction.WideArithmeticOperand) {
-        let lhsLow = sp[i64: immediate.lhsLow], lhsHigh = sp[i64: immediate.lhsHigh]
-        let rhsLow = sp[i64: immediate.rhsLow], rhsHigh = sp[i64: immediate.rhsHigh]
+        let lhsLow = sp[i64: immediate.lhsLow]
+        let lhsHigh = sp[i64: immediate.lhsHigh]
+        let rhsLow = sp[i64: immediate.rhsLow]
+        let rhsHigh = sp[i64: immediate.rhsHigh]
         let (low, borrow) = lhsLow.subtractingReportingOverflow(rhsLow)
         sp[i64: immediate.resultLow] = low
         sp[i64: immediate.resultHigh] = lhsHigh &- rhsHigh &- (borrow ? 1 : 0)
@@ -129,7 +133,8 @@ extension Execution {
 
     @inline(__always)
     mutating func i64MulWideS(sp: Sp, immediate: Instruction.MulWideOperand) {
-        let lhs = Int64(bitPattern: sp[i64: immediate.lhs]), rhs = Int64(bitPattern: sp[i64: immediate.rhs])
+        let lhs = Int64(bitPattern: sp[i64: immediate.lhs])
+        let rhs = Int64(bitPattern: sp[i64: immediate.rhs])
         let (high, low) = lhs.multipliedFullWidth(by: rhs)
         sp[i64: immediate.resultLow] = low
         sp[i64: immediate.resultHigh] = UInt64(bitPattern: high)
@@ -137,7 +142,8 @@ extension Execution {
 
     @inline(__always)
     mutating func i64MulWideU(sp: Sp, immediate: Instruction.MulWideOperand) {
-        let lhs = sp[i64: immediate.lhs], rhs = sp[i64: immediate.rhs]
+        let lhs = sp[i64: immediate.lhs]
+        let rhs = sp[i64: immediate.rhs]
         let (high, low) = lhs.multipliedFullWidth(by: rhs)
         sp[i64: immediate.resultLow] = low
         sp[i64: immediate.resultHigh] = high

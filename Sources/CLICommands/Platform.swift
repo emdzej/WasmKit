@@ -1,12 +1,8 @@
-// Minimal file helpers for CLI commands, built on C stdio, which is portable
-// across every supported platform (including wasi-libc, whose open(2) flag
-// macros don't import into Swift). This intentionally duplicates a sliver of
+// Minimal file helpers for CLI commands, built on C stdio. This intentionally duplicates a sliver of
 // IO code found elsewhere in the package: the WASI module's platform layer is
 // an implementation detail of WASI and is not shared as a utility.
 import Darwin
 
-// wasi-libc's and Bionic's `FILE` is an incomplete type, which Swift imports
-// as an opaque pointer rather than a pointee type.
 private typealias CFILEPointer = UnsafeMutablePointer<FILE>
 
 enum CLIFile {

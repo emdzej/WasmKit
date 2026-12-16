@@ -262,7 +262,8 @@ struct CastTarget {
 
     private static let concrete: UInt64 = 0xFF
     private enum Kind: UInt64 {
-        case function = 0, structType, arrayType
+        case function = 0
+        case structType, arrayType
     }
 
     init(rawValue: UInt64) {

@@ -155,10 +155,9 @@
         /// The handler takes ownership: ``close()`` closes `wasi`, and the
         /// initialiser closes it if setting the debuggee up fails.
         ///
-        /// Bare-metal targets need this: the host file system is unavailable
-        /// there, so stdio has to be injected as `WASIFile`s pointing at a
-        /// UART. Building the bridge here rather than internally is what makes
-        /// the stub usable on a device.
+        /// Taking the bridge rather than building one lets an embedder inject
+        /// stdio as `WASIFile`s, for example where the host file system is
+        /// unavailable.
         package init(
             wasmBinary: [UInt8],
             moduleFilePath: String,

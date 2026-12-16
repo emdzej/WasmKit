@@ -20,9 +20,7 @@ wabt 1.0.42.
   after the preopened directories, as wasi-libc stops looking for those at the first descriptor
   that is not one. `fd_allocate` grows the file on Darwin, which has no `posix_fallocate`.
   `proc_raise` takes a signal's default action, as a guest cannot handle one: it ends the guest
-  with exit code 128 plus the signal, or does nothing. The CPU-time clocks are the host's, and
-  `ENOTSUP` on Windows and on a WASI host. The wasi-testsuite runs on Windows with the skips
-  `IntegrationTests.skipTests` lists.
+  with exit code 128 plus the signal, or does nothing. The CPU-time clocks are the host's.
 - **Component imports:** an imported component is checked to import nothing its declared type
   does not and to export everything it does, with the same sorts (`checkComponent` in
   `ComponentLoader.swift`). The types of what it imports and exports are not compared: they are
@@ -47,8 +45,6 @@ wabt 1.0.42.
   - `Reference.any` is a new case of a public enum, which breaks an exhaustive `switch` over it,
     and an `ExternAddress` must now be below 2^60 rather than 2^63, as the `any` and `extern`
     hierarchies share their values: see `GCBits`.
-  - Embedded Swift builds of the collector (`ManagedBuffer`, `isKnownUniquelyReferenced`) are only
-    checked by CI.
 - **Branch hints:** the text format's `@metadata.code.branch_hint` is encoded as the
   `metadata.code.branch_hint` section before the code section, with offsets from the start of the
   function body (its locals), as wasm-tools writes it. A module's section is checked when it is

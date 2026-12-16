@@ -36,7 +36,7 @@ public enum CanonicalLowering {
         context: CanonicalCallContext
     ) throws -> (pointer: UInt32, length: UInt32) {
         guard let count = UInt32(exactly: value.count),
-            case let (byteLength, overflow) = count.multipliedReportingOverflow(by: elementSize), !overflow
+            case (let byteLength, let overflow) = count.multipliedReportingOverflow(by: elementSize), !overflow
         else {
             throw CanonicalABIError(description: "list of \(value.count) elements does not fit in guest memory")
         }

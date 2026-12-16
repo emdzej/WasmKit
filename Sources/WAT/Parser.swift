@@ -226,14 +226,11 @@ internal struct Parser {
         return text
     }
     mutating func expectString() throws(WatParserError) -> String {
-        // TODO: Use SE-0405 once we can upgrade minimum-supported Swift version to 6.0
         let bytes = try expectStringBytes()
-        return try bytes.withUnsafeBufferPointer { buffer throws(WatParserError) in
-            guard let value = String._tryFromUTF8(buffer) else {
-                throw WatParserError("invalid UTF-8 string", location: lexer.location())
-            }
-            return value
+        guard let value = String(validating: bytes, as: UTF8.self) else {
+            throw WatParserError("invalid UTF-8 string", location: lexer.location())
         }
+        return value
     }
 
     mutating func expectStringList() throws(WatParserError) -> [UInt8] {

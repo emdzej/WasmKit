@@ -214,8 +214,8 @@ public struct Module: Sendable {
         )
 
         if let nameSection = customSections.first(where: { $0.name == "name" }) {
-            // FIXME?: Just ignore parsing error of name section for now.
-            // Should emit warning instead of just discarding it?
+            // A malformed custom section does not make a module invalid, so a name section that
+            // does not decode is ignored, as the spec has it.
             try? store.nameRegistry.register(instance: instance, nameSection: nameSection)
         }
 
@@ -287,11 +287,20 @@ public struct Module: Sendable {
     }
 
     /// Initialize active element segments into instance tables.
+    ///
+    /// Every segment's elements are evaluated before the first is written, as the spec orders
+    /// it, so that a failing evaluation leaves the tables as they were.
     private func initializeActiveElementSegments(
         instance: InternalInstance, constEvalContext: ConstEvaluationContext
     ) throws {
+        var evaluated: [(element: ElementSegment, tableIndex: UInt32, offset: ConstExpression, references: [Reference])] = []
         for element in elements {
             guard case .active(let tableIndex, let offset) = element.mode else { continue }
+            let elementType = try instance.typeCanonicalizer.canonicalize(element.type)
+            let references = try element.evaluateInits(context: constEvalContext, type: elementType)
+            evaluated.append((element, tableIndex, offset, references))
+        }
+        for (element, tableIndex, offset, references) in evaluated {
             let table = try instance.tables[validating: Int(tableIndex)]
             let offsetValue = try offset.evaluate(
                 context: constEvalContext,
@@ -324,7 +333,6 @@ public struct Module: Sendable {
                 guard let destination = Int(exactly: offset) else {
                     throw Trap(.tableOutOfBounds(Int(clamping: offset)))
                 }
-                let references = try element.evaluateInits(context: constEvalContext, type: elementType)
                 try table.initialize(
                     references, from: 0, to: destination, count: references.count
                 )

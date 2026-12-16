@@ -153,7 +153,7 @@ import WasmTypes
 
     #if os(macOS)
         /// The same for a host descriptor, which is what the host could reuse.
-        @Test(.disabled(if: TestSupport.hostPreopensUnavailable, "host preopens are not available on this platform"))
+        @Test
         func closeKeepsAnInFlightHostDescriptorOpen() throws {
             let directory = try TestSupport.TemporaryDirectory()
             try directory.createFile(at: "out.txt", contents: "")

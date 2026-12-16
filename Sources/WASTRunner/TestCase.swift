@@ -146,7 +146,8 @@ extension TestCase {
         context.importsSpace.define(module: "spectest", spectestInstance.exports)
 
         // Add shared_memory export for threads proposal tests. Skip it where shared memory is
-        // unsupported (e.g. Android, or non-mprotect configurations); such tests can't run there.
+        // unsupported (non-mprotect configurations, such as under ASan or on iOS); such tests
+        // can't run there.
         if configuration.features.contains(.threads),
             let sharedMemory = try? Memory(store: store, type: MemoryType(min: 1, max: 2, shared: true))
         {

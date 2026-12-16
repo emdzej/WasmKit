@@ -136,7 +136,7 @@ import WasmTypes
     // MARK: - Waiting
     // MARK: - Waiting
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"), arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
+    @Test(arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
     func aRelativeTimeoutIsWaitedOutInFull(id: WASIAbi.ClockId) throws {
         try withSystemClocks { wasi in
             let (events, elapsed) = try pollOneoff(wasi, [Self.clock(1, id, timeout: 500_000)])
@@ -145,7 +145,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"), arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
+    @Test(arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
     func anAbsoluteTimeoutTheClockHasPassedFiresAtOnce(id: WASIAbi.ClockId) throws {
         try withStoppedClocks { wasi in
             let (events, elapsed) = try pollOneoff(wasi, [Self.clock(1, id, timeout: Self.stoppedReading(of: id) - 500_000_000, flags: .isAbsoluteTime)])
@@ -154,7 +154,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"), arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
+    @Test(arguments: [WASIAbi.ClockId.MONOTONIC, .REALTIME])
     func anAbsoluteTimeoutWaitsOnlyForWhatRemains(id: WASIAbi.ClockId) throws {
         try withStoppedClocks { wasi in
             let (events, elapsed) = try pollOneoff(wasi, [Self.clock(1, id, timeout: Self.stoppedReading(of: id) + 30_000_000, flags: .isAbsoluteTime)])
@@ -166,7 +166,7 @@ import WasmTypes
 
     // MARK: - Reported clocks
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func onlyTheEarliestClockFires() throws {
         try withSystemClocks { wasi in
             let subscriptions = [
@@ -179,7 +179,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func clocksThatExpireTogetherAllFireInSubscriptionOrder() throws {
         try withSystemClocks { wasi in
             let subscriptions = [
@@ -192,7 +192,7 @@ import WasmTypes
     }
 
     /// Equal absolute deadlines keep their tie only if the clock is read once for them.
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func equalAbsoluteDeadlinesStayTiedWhileTheClockAdvances() throws {
         let start: WASIAbi.Timestamp = 2_000_000_000
         let bridge = try WASIBridgeToHost(fileSystem: .memory(MemoryFileSystem()), monotonicClock: AdvancingMonotonicClock(start: start))
@@ -207,7 +207,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func anAbsoluteTimeoutIsComparedByWhatRemains() throws {
         try withStoppedClocks { wasi in
             let subscriptions = [
@@ -254,7 +254,6 @@ import WasmTypes
 
     /// A CPU-time clock has used some time by now, so a deadline of 0 on it has passed.
     @Test(
-        .disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"),
         arguments: [WASIAbi.ClockId.PROCESS_CPUTIME_ID, .THREAD_CPUTIME_ID])
     func aPastAbsoluteTimeoutOnACPUTimeClockFiresAtOnce(id: WASIAbi.ClockId) throws {
         try withSystemClocks { wasi in
@@ -265,7 +264,6 @@ import WasmTypes
 
     /// The CPU-time clocks advance as the process and the thread compute.
     @Test(
-        .disabled(if: TestSupport.pollUnavailable, "the CPU-time clocks are not available on this platform"),
         arguments: [WASIAbi.ClockId.PROCESS_CPUTIME_ID, .THREAD_CPUTIME_ID])
     func aCPUTimeClockAdvancesWithWork(id: WASIAbi.ClockId) throws {
         try withSystemClocks { wasi in
@@ -282,7 +280,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func aRelativeTimeoutOnACPUTimeClockIsWaitedOut() throws {
         try withSystemClocks { wasi in
             let (events, elapsed) = try pollOneoff(wasi, [Self.clock(1, .PROCESS_CPUTIME_ID, timeout: 1_000_000)])
@@ -301,7 +299,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func aClockFiresBesideADescriptorThatIsNeverReady() throws {
         try withPipeAsStdin { wasi, _ in
             let subscriptions = [
@@ -314,7 +312,7 @@ import WasmTypes
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func aReadyDescriptorIsReportedWithoutTheClocksBesideIt() throws {
         try withPipeAsStdin { wasi, writeEnd in
             try writeEnd.write(contentsOf: Data("x".utf8))
@@ -329,7 +327,7 @@ import WasmTypes
     }
 
     // `poll(2)` waits in whole milliseconds, so the wait ends at 2 ms, by which the 1.7 ms clock has also expired.
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func clocksThatExpireBeforeAnFdTimeoutAreAllReported() throws {
         try withPipeAsStdin { wasi, _ in
             let subscriptions = [

@@ -11,11 +11,7 @@ import WasmTypes
 
 #if os(macOS)
     private func currentOpenFileDescriptorCount() throws -> Int {
-        #if os(macOS)
-            let fdDirectory = "/dev/fd"
-        #else
-            let fdDirectory = "/proc/self/fd"
-        #endif
+        let fdDirectory = "/dev/fd"
         return try FileManager.default.contentsOfDirectory(atPath: fdDirectory).count
     }
 
@@ -23,11 +19,7 @@ import WasmTypes
         extraDescriptors: Int,
         _ body: () throws -> Result
     ) throws -> Result {
-        #if os(macOS)
-            let nofileResource = RLIMIT_NOFILE
-        #else
-            let nofileResource = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
-        #endif
+        let nofileResource = RLIMIT_NOFILE
         var original = rlimit()
         guard getrlimit(nofileResource, &original) == 0 else {
             throw TestSupport.Error(errno: errno)

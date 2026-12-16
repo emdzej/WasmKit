@@ -176,8 +176,7 @@ package func runWasmTools(
 }
 
 /// A host pipe used to capture the guest's stdout/stderr as a raw file
-/// descriptor. Foundation's `Pipe` is not usable for this on Windows, where
-/// `FileHandle.fileDescriptor` is unavailable; use the CRT's `_pipe` there.
+/// descriptor.
 private final class CapturePipe {
     private let pipe = Pipe()
     private var readClosed = false

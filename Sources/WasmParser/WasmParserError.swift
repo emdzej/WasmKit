@@ -103,8 +103,7 @@ extension WasmParserError.Message {
     }
 
     @usableFromInline
-    static func invalidSectionSize(_ size: UInt32) -> Self {
-        // TODO: Remove size parameter
+    static func invalidSectionSize() -> Self {
         Self("unexpected end-of-file")
     }
 

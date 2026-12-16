@@ -2,25 +2,17 @@
 //
 // # Design rule
 //
-// Every PAL declaration exists exactly once, unconditionally, for every
-// platform, using platform-neutral canonical representations (enums, Unix
-// epoch times, neutral option bits). `#if` platform conditionals are allowed
-// only:
+// Every PAL declaration exists exactly once, unconditionally, on every Apple
+// platform, using canonical representations (enums, Unix epoch times, neutral
+// option bits). `#if` conditionals (for example `os(macOS)`) are allowed only
+// inside implementation *bodies*, where the trailing `#else` arm reports
+// `WASIAbi.Errno.ENOTSUP` (or is a documented no-op), and around private
+// storage or file-internal helpers that never appear in a signature. This
+// keeps the declared surface identical on every platform.
 //
-// - inside implementation *bodies*, where the trailing `#else` arm reports
-//   `WASIAbi.Errno.ENOTSUP` (or is a documented no-op), and
-// - around *private storage* or file-internal helpers that never appear in a
-//   signature (e.g. `PALWindows.swift`).
-//
-// This keeps the declared surface identical everywhere: code building
-// against the PAL compiles on any platform, including ones WasmKit has never
-// heard of, and no per-platform mirror of the API can drift.
-//
-// Errors: each platform implementation translates its native error
-// vocabulary (errno, Win32 codes) into `WASIAbi.Errno` at its own failing
-// call site, via the tables in `PALErrnoMapping.swift` — errors never travel
-// through another platform's vocabulary, and callers above the PAL receive
-// WASI errors directly.
+// Errors: each implementation translates `errno` into `WASIAbi.Errno` at its
+// own failing call site, via the tables in `PALErrnoMapping.swift`, so callers
+// above the PAL receive WASI errors directly.
 
 /// A point in time, in Unix epoch seconds/nanoseconds, or one of the
 /// `futimens`-style sentinels. Platform time representations (`timespec`,

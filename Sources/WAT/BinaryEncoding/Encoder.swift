@@ -820,7 +820,6 @@ func encode(module: inout Wat, options: EncodeOptions) throws(WatParserError) ->
                 if !parseResult.branchHints.isEmpty {
                     branchHintsByFunction.append((importedFunctionCount + functionSection.count - 1, parseResult.branchHints))
                 }
-                // TODO?
                 try exprEncoder.visitEnd()
                 encoder.writeUnsignedLEB128(UInt(exprEncoder.encoder.output.count))
                 encoder.output.append(contentsOf: exprEncoder.encoder.output)

@@ -400,9 +400,9 @@
         func wasmGlobalRejectsARequestMixingAFrameIndexAndAnInstance() throws {
             _ = try withHandler(debugging: Self.globalWAT) { h in
                 let response = try h.handle(
-                        command: .init(
-                            kind: .wasmGlobal,
-                            arguments: "0;1;instance:\(DebuggerMemoryView.moduleInstanceID);"))
+                    command: .init(
+                        kind: .wasmGlobal,
+                        arguments: "0;1;instance:\(DebuggerMemoryView.moduleInstanceID);"))
                 #expect(Self.isErrorReply(response))
             }
         }

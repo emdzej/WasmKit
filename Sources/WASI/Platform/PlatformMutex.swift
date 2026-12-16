@@ -1,10 +1,9 @@
 /// A mutual-exclusion wrapper around a piece of state.
 ///
 /// With the `MultiThread` package trait enabled (the default), this is backed
-/// by `Synchronization.Mutex`. With the trait disabled -- for single-threaded
-/// environments such as bare-metal Embedded Swift targets, where the
-/// `Synchronization` module provides no `Mutex` -- it degrades to plain
-/// unsynchronized storage with the same non-copyable shape.
+/// by `Synchronization.Mutex`. With the trait disabled, for an embedder that
+/// uses the engine from one thread only, it degrades to plain unsynchronized
+/// storage with the same non-copyable shape.
 ///
 /// This mirrors `WasmKit`'s `PlatformMutex`. The two are deliberately
 /// duplicated rather than shared: `WASI` depends only on `WasmTypes`, so

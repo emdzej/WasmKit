@@ -34,7 +34,7 @@ func valueOrErrno<I: FixedWidthInteger>(retryOnInterrupt: Bool = true, _ body: (
     }
 }
 
-/// A platform file descriptor. On Windows this is a CRT file descriptor.
+/// A platform file descriptor.
 struct FileDescriptor: Sendable, Hashable {
     let rawValue: CInt
     init(rawValue: CInt) { self.rawValue = rawValue }
@@ -176,8 +176,7 @@ struct FileDescriptor: Sendable, Hashable {
         return try iovecs.withUnsafeBufferPointer { try body($0.baseAddress!, CInt(iovecs.count)) }
     }
 
-    /// Reads at the given absolute offset without changing the current offset
-    /// (except on Windows, where the CRT offers no `pread` and the offset moves).
+    /// Reads at the given absolute offset without changing the current offset.
     func read(fromAbsoluteOffset offset: Int64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
         guard let base = buffer.baseAddress, buffer.count > 0 else { return 0 }
         return try valueOrErrno { pread(rawValue, base, buffer.count, off_t(offset)) }
@@ -382,7 +381,7 @@ struct FileDescriptor: Sendable, Hashable {
     func acceptConnection(nonBlocking: Bool) throws -> FileDescriptor {
         let accepted = FileDescriptor(rawValue: try valueOrErrno { accept(rawValue, nil, nil) })
         do {
-            // Darwin's accepted socket inherits the listener's status flags, Linux's does not.
+            // An accepted socket inherits the listener's status flags.
             try accepted.setStatus(nonBlocking ? .nonBlocking : [])
             // A send to a peer that has gone raises SIGPIPE unless the socket says not to.
             var on: CInt = 1

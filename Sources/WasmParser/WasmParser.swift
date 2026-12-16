@@ -1137,7 +1137,7 @@ extension Parser {
         let contentSize = Int(size) - nameSize
 
         guard contentSize >= 0 else {
-            throw makeError(.invalidSectionSize(size))
+            throw makeError(.invalidSectionSize())
         }
 
         let bytes = try stream.consume(count: contentSize)

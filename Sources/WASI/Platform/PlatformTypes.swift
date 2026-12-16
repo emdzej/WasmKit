@@ -94,8 +94,8 @@ extension WASIAbi.Timestamp {
 
     init(platformTimeSpec timespec: FileTime) {
         // Clamp negative (pre-1970) times to 0 instead of trapping: WASI
-        // timestamps are unsigned, and platforms can legitimately report
-        // such values (e.g. zero-initialized FILETIME fields on Windows).
+        // timestamps are unsigned, and a file system can legitimately report
+        // such values.
         self.init(
             seconds: UInt64(Swift.max(0, timespec.seconds)),
             nanoseconds: UInt64(Swift.max(0, timespec.nanoseconds)))

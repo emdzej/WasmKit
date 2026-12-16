@@ -691,7 +691,7 @@ struct MemoryEntity: ~Copyable {
                         self = .mprotect(try MprotectLinearMemory(committedSize: initialBytes, reservationSize: reservationSize))
                         return
                     } catch {
-                        // Fall back to malloc if mprotect fails for some reasons (e.g. vm.max_map_count exhaustion on Linux)
+                        // Fall back to malloc if mprotect fails for some reasons (e.g. address space exhaustion)
                     }
                 }
             #endif

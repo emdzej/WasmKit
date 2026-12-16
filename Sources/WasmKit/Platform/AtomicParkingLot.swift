@@ -26,8 +26,7 @@ struct ParkingDeadline {
     /// Synchronization primitives for atomic memory wait and notify operations.
     ///
     /// Provides thread-safe waiting and notification mechanisms for shared memory
-    /// operations. Uses an OS-level blocking primitive (pthread condition variables on
-    /// POSIX, `CONDITION_VARIABLE` on Windows).
+    /// operations. Blocks on a pthread condition variable.
     ///
     /// API design inspired by WebKit's ParkingLot:
     /// https://github.com/WebKit/WebKit/blob/main/Source/WTF/wtf/ParkingLot.h
@@ -36,11 +35,9 @@ struct ParkingDeadline {
 
     import Darwin
 
-    // `memory.atomic.wait`/`notify` need an OS primitive to block and wake a thread.
-    // pthread provides it on Darwin, Linux (Glibc/Musl), Android (Bionic), and WASI
-    // (wasi-libc's `wasi_pthread`); Windows uses a `CONDITION_VARIABLE` + `SRWLOCK`. The
-    // address-keyed `AtomicParkingLot` registry is platform-independent; only `BlockingSlot`,
-    // the block/wake primitive, is platform-specific.
+    // `memory.atomic.wait`/`notify` need an OS primitive to block and wake a thread: a pthread
+    // condition variable, in `BlockingSlot`. The address-keyed `AtomicParkingLot` registry
+    // above it is independent of the OS.
 
     /// Per-wait blocking context wrapping a pthread condvar + mutex pair.
     ///
@@ -59,9 +56,8 @@ struct ParkingDeadline {
 
             cond = .allocate(capacity: 1)
             cond.initialize(to: pthread_cond_t())
-            // Darwin has no `pthread_condattr_setclock`; wasi-libc's `CLOCK_MONOTONIC`
-            // is a time64 clock object (not an importable constant). Both use the
-            // default clock, so the timed wait below reads `CLOCK_REALTIME` to match.
+            // Darwin has no `pthread_condattr_setclock`, so the condition variable uses the
+            // default clock, and the timed wait below reads `CLOCK_REALTIME` to match.
             pthread_cond_init(cond, nil)
 
             woken = false

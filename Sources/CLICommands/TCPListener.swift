@@ -60,7 +60,7 @@ struct TCPListener {
     /// Creates a socket listening on the given IPv4 host address and port.
     init(host: String, port: Int, backlog: Int = 256) throws {
         let host = host == "localhost" ? "127.0.0.1" : host
-        let fd = socket(AF_INET, socketStreamType, 0)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Error("socket") }
 
         var enable: CInt = 1
@@ -98,11 +98,6 @@ struct TCPListener {
     func close() {
         _ = Darwin.close(fd)
     }
-}
-
-// SOCK_STREAM is an enum on Linux/Glibc but a plain constant elsewhere.
-private var socketStreamType: CInt {
-    return SOCK_STREAM
 }
 
 private func acceptSyscall(_ fd: CInt, _ address: UnsafeMutablePointer<sockaddr>?, _ length: UnsafeMutablePointer<socklen_t>?) -> CInt {

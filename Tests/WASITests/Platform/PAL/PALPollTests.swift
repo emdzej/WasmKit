@@ -17,7 +17,7 @@ struct PALPollTests {
         }
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func aTimeoutLongerThanOneCallIsWaitedOutInFull() throws {
         let (states, elapsed) = try pollForReading(Pipe(), timeoutNanoseconds: 10_000_000)
         #expect(states == nil)
@@ -25,7 +25,7 @@ struct PALPollTests {
         #expect(elapsed < .seconds(1))
     }
 
-    @Test(.disabled(if: TestSupport.pollUnavailable, "poll is not available on this platform"))
+    @Test
     func aDescriptorThatBecomesReadyDuringALaterCallIsReported() throws {
         let pipe = Pipe()
         let outcome = Mutex<Result<Void, any Error>?>(nil)

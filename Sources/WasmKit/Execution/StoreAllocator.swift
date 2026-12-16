@@ -5,11 +5,14 @@ class BumpAllocator<T: ~Copyable> {
     private var pages: [UnsafeMutableBufferPointer<T>] = []
     private var currentPage: UnsafeMutableBufferPointer<T>
     private var currentOffset: Int = 0
-    private let currentPageSize: Int
+    private var currentPageSize: Int
+    /// The largest page, so that one large store does not reserve far more than it uses.
+    private let maxPageSize: Int
 
     /// Creates a new bump allocator with the given initial capacity.
     init(initialCapacity: Int) {
         currentPageSize = initialCapacity
+        maxPageSize = Swift.max(initialCapacity, 1 << 12)
         currentPage = .allocate(capacity: currentPageSize)
     }
 
@@ -26,7 +29,8 @@ class BumpAllocator<T: ~Copyable> {
     /// Starts a new fresh page.
     private func startNewPage() {
         pages.append(currentPage)
-        // TODO: Should we grow the page size?
+        // Each page doubles the last, so a store with many entities needs few pages.
+        currentPageSize = Swift.min(currentPageSize * 2, maxPageSize)
         let page = UnsafeMutableBufferPointer<T>.allocate(capacity: currentPageSize)
         currentPage = page
         currentOffset = 0
@@ -516,17 +520,24 @@ extension StoreAllocator {
         // Step 6.
         let elements = try ImmutableArray<InternalElementSegment>(allocator: arrayAllocator, count: module.elements.count) { buffer in
             for (index, element) in module.elements.enumerated() {
-                // TODO: Avoid evaluating element expr twice in `Module.instantiate` and here.
                 let elementType = try canonicalizer.canonicalize(element.type)
                 for item in element.initializer {
                     try item.checkType(.ref(elementType), context: constTypeContext)
                 }
-                var references = try element.evaluateInits(context: constEvalContext, type: elementType)
+                let references: [Reference]
                 switch element.mode {
+                case .passive:
+                    references = try element.evaluateInits(context: constEvalContext, type: elementType)
                 case .active, .declarative:
-                    // active & declarative segments are unavailable at runtime
+                    // Both are dropped once the module is instantiated. `Module.instantiate`
+                    // evaluates the active ones as it writes them into their tables. The
+                    // functions they name are declared for `ref.func` all the same.
+                    for item in element.initializer {
+                        for case .refFunc(let functionIndex) in item {
+                            functionRefs.insert(functionIndex)
+                        }
+                    }
                     references = []
-                case .passive: break
                 }
                 let handle = allocate(elementType: elementType, references: references)
                 buffer.initializeElement(at: index, to: handle)

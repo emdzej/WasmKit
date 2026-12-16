@@ -1,5 +1,4 @@
-// Virtual-memory reservation requires an OS `mmap`/`VirtualAlloc`; excluded on
-// embedded/bare-metal targets (its only consumers are also excluded there).
+// Virtual-memory reservation with `mmap`.
 import Darwin
 
 /// A reserved region of system virtual address space with page-granular commit.
@@ -56,17 +55,10 @@ struct SystemVirtualMemory {
     // MARK: - Platform primitives
 
     private static func reserve(_ reservationBytes: Int) -> UnsafeMutableRawPointer? {
-        let mapAnon = MAP_ANON
-        // Darwin and the BSDs have no `MAP_NORESERVE`; they do not
-        // charge commit for untouched anonymous pages either.
-        let mapNoReserve: Int32 = 0
-        // `MAP_NORESERVE` so a large reservation is not charged against
-        // commit/swap up front; pages are backed on first access. Without
-        // it a big reservation is refused outright under strict overcommit
-        // (`vm.overcommit_memory=2`).
-        let base = mmap(nil, reservationBytes, PROT_NONE, MAP_PRIVATE | mapAnon | mapNoReserve, -1, 0)
-        // `MAP_FAILED` is `(void *)-1`; compare that sentinel directly rather than the
-        // macro, which Bionic defines as a C++ `reinterpret_cast` Swift cannot import.
+        // Darwin does not charge commit for untouched anonymous pages, so a large reservation costs
+        // nothing until its pages are touched.
+        let base = mmap(nil, reservationBytes, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0)
+        // `MAP_FAILED` is `(void *)-1`.
         guard base != UnsafeMutableRawPointer(bitPattern: -1) else { return nil }
         return base
     }

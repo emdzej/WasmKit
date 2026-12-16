@@ -32,9 +32,10 @@ public struct CanonicalOptions {
         self.postReturn = postReturn
     }
 
-    /// FIXME: This deriviation is wrong because the options should be determined by `(canon lift)` or `(canon lower)`
-    /// in an encoded component at componetizing-time. (e.g. wit-component tool is one of the componetizers)
-    /// Remove this temporary method after we will accept binary form of component file.
+    /// Guesses the options of a core module that follows the `cabi_*` naming convention: its
+    /// `memory`, `cabi_realloc` and `cabi_post_<export>` exports, and UTF-8 strings. Host code
+    /// that WITOverlayGenerator generates calls such modules directly. A component carries its
+    /// real options in its `(canon lift)` and `(canon lower)`, which `ComponentLoader` uses.
     ///
     /// - Throws: `CanonicalABIError` if the instance exports no `memory`.
     public static func _derive(from instance: Instance, exportName: String) throws -> CanonicalOptions {

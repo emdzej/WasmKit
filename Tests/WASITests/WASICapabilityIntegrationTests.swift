@@ -3,9 +3,7 @@ import Testing
 import WasmKit
 import WasmKitWASI
 
-// The guests come from `Vendor/wasi-testsuite`, which the Android job does not
-// check out: it runs the suite on an emulator without the repository tree.
-// `IntegrationTests` skips itself on Android for the same reason.
+// The guests come from `Vendor/wasi-testsuite`.
 
 /// End-to-end checks that selective linking actually runs real guests, and --
 /// just as importantly -- that leaving a capability out is observable. A
